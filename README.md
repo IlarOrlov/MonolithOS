@@ -39,7 +39,7 @@ power off                                switch off
 
 **Network.** Its own TCP/IP: DHCP, DNS, ping, TCP with SYN cookies and congestion control, an HTTP client (`fetch`), a web server (`httpd`) and `nc`.
 
-**Small and quick.** The kernel image with all 60 programs is 349 KiB. In QEMU, with the processor emulated in software, the login prompt appears 0.4 seconds after switching on, and a running system with a shell uses 1.2 MB of memory.
+**Small and quick.** The kernel image with all 60 programs is about 350 KiB. In QEMU, with the processor emulated in software, the login prompt appears 0.4 seconds after switching on, and a running system with a shell uses 1.2 MB of memory.
 
 ![The editor](docs/editor.png)
 

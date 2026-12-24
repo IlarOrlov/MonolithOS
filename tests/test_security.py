@@ -255,6 +255,53 @@ def test_integrity_monitor():
         assert "wrong password, or the record was changed" in v.answer("fim check", "monitor pw")
 
 
+HOARD = """
+    .text
+_start:
+1:  {}
+    mov $SYS_{}, %eax
+    syscall
+    test %rax, %rax
+    jns 1b
+2:  mov ${}, %edi
+    mov $SYS_SLEEP, %eax
+    syscall
+    jmp 1b
+    .rodata
+name: .asciz "{}"
+    .bss
+none: .skip 16
+"""
+
+
+def test_lockout():
+    """Whatever a user takes and does not give back, root can log in and stop it."""
+    with machine(net=False) as v:
+        v.put("files.s", HOARD.format("lea name(%rip), %rdi\n    xor %esi, %esi", "OPEN", 10, "/etc/passwd"))
+        v.put("memory.s", HOARD.format("mov $65536, %edi", "ALLOC", 10, ""))
+        v.put("bomb.s", HOARD.format("lea name(%rip), %rdi\n    lea none(%rip), %rsi\n    xor %edx, %edx\n    xor %r10d, %r10d\n"
+                                     "    mov $63, %r8d", "SPAWN", 1, "./bomb"))
+        v.check([("asm files.s; asm memory.s; asm bomb.s", "")])
+        for command, processes in (("for i in $(seq 20); ./files & end; for i in $(seq 6); ./memory & end", re.compile("^2[0-9]$")),
+                                   ("./bomb &", re.compile("^5[0-9]$"))):
+            v.send(command + "\n")
+            time.sleep(2)
+            v.send("exit\n")
+            v.login("root", "rootpassword")
+            v.check([("ps | grep -c alice", processes), ("kill -u alice; sleep 1; ps | grep -c alice", "0"),
+                     ("cp /bin/sh x; cat x x x x | wc -c > y; echo done", "done")], 30)
+            v.send("exit\n")
+            v.login("alice", "alicepassword")
+        v.check([("kill -u nobody2", "kill: unknown user nobody2"), ("kill -u root; echo $?", "root: operation not permitted\n1"),
+                 ("kill", re.compile("^usage"))])
+        v.cmd("sandbox -c read sleep 100 & sandbox -c read sleep 100 &")
+        assert v.cmd("ps").count(" sleep\n") == 2, v.log[-900:]
+        v.check([("sandbox -c read kill -u alice", re.compile("^alice: operation not permitted"))])  # the shell may do more
+        assert v.cmd("ps").count(" sleep\n") == 0, v.log[-900:]
+        v.send("kill -u alice\n")
+        v.expect("login: ")
+
+
 def test_resources():
     """One user cannot use up the machine."""
     with machine(net=False, mem="64M") as v:

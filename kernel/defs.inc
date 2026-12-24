@@ -158,6 +158,8 @@
 .set F_SIZE, 32
 .set F_SIZEOF, 64
 .set NFILE, 256
+.set ROOT_FILES, 32                      # of them only for root, who must always
+.set ROOT_PAGES, 512                    # be able to log in and clean up
 .set FT_TTY, 1
 .set FT_INODE, 2
 .set FT_PIPER, 3

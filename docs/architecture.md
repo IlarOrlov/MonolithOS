@@ -26,7 +26,7 @@ sector 2048-    MonoFS volume
 | `ffffc00000000000` | kernel stacks, 16 KiB each with a guard page |
 | `ffffffff80200000` | kernel: code read-only, constants and data not executable |
 
-The physical page allocator hands out zeroed 4 KiB pages. There is no kernel heap: every kernel object is in a table of fixed size or owns whole pages, so memory does not fragment and the limits are known in advance. The limits are 64 processes, 16 descriptors per process, 256 open files, 128 sockets and 64 MiB of memory per process. Ordinary users together can take 59 process slots, so root can always log in and clean up.
+The physical page allocator hands out zeroed 4 KiB pages. There is no kernel heap: every kernel object is in a table of fixed size or owns whole pages, so memory does not fragment and the limits are known in advance. The limits are 64 processes, 16 descriptors per process, 256 open files, 128 sockets and 64 MiB of memory per process. Some of each are kept for root: 5 processes, 32 open files, 16 sockets and 2 MiB of memory. So root can always log in and clean up, for example with `kill -u NAME`.
 
 ## Processes
 

@@ -14,6 +14,11 @@ ZERO files, NFILE*F_SIZEOF
 FN file_new
     lea files(%rip), %rax
     mov $NFILE, %ecx
+    CUR %rdx
+    cmpl $0, T_EUID(%rdx)
+    je 1f
+    add $ROOT_FILES*F_SIZEOF, %rax
+    sub $ROOT_FILES, %ecx
 1:  cmpl $0, F_TYPE(%rax)
     je 2f
     add $F_SIZEOF, %rax

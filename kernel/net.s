@@ -7,6 +7,7 @@
 .include "defs.inc"
 
 .set NSOCK, 128
+.set ROOT_SOCKS, 16                     # of them only for programs of root
 .set RXRING, 16384
 .set S_STATE, 0
 .set S_LPORT, 4                         # u16, host order
@@ -34,7 +35,8 @@
 .set S_RTVAR, 100                       # its deviation, times 4
 .set S_RTSEQ, 104                       # the answer to this byte is timed
 .set S_RTT0, 108                        # since this tick + 1; 0: nothing timed
-.set S_SIZEOF, 112
+.set S_ROOT, 112                        # opened by root, or accepted for root
+.set S_SIZEOF, 120
 .set MSS, 1460
 .set HALFOPEN, 16                       # per listener: unfinished handshakes,
 .set BACKLOG, 48                        # and everything waiting for accept()
@@ -108,6 +110,7 @@ ZERO cookie_until, 8                    # last time one of them can come back
 ZERO scan_src, 8
 ZERO scan_hits, 8
 ZERO scan_start, 8
+ZERO scan_quiet, 8                      # no further report before this tick
 
 # --- e1000 -------------------------------------------------------------------
 
@@ -886,6 +889,11 @@ fw_drop:
 2:  incl scan_hits(%rip)
     cmpl $10, scan_hits(%rip)
     jne 3f
+    mov ticks(%rip), %rax               # one a second: forged addresses must not
+    cmp scan_quiet(%rip), %rax          # push everything else out of the log
+    jb 3f
+    add $HZ, %rax
+    mov %rax, scan_quiet(%rip)
     xchg %rdx, %rsi
     AUDIT "ids: port scan suspected from %i (last port %u)\n"
 3:  xor %eax, %eax
@@ -1088,10 +1096,19 @@ FN sys_ping
 
 # --- sockets -----------------------------------------------------------------
 
-# sock_new() -> rbx initialised socket, 0 when none is free
+# sock_new(edi for root?) -> rbx initialised socket, 0 when none is free
+sock_mine:                              # the same for the current program
+    CUR %rax
+    xor %edi, %edi
+    cmpl $0, T_EUID(%rax)
+    sete %dil
 sock_new:
     lea socks(%rip), %rbx
     xor %ecx, %ecx
+    test %edi, %edi
+    jnz 1f
+    add $ROOT_SOCKS*S_SIZEOF, %rbx
+    mov $ROOT_SOCKS, %ecx
 1:  cmpl $SS_FREE, S_STATE(%rbx)
     je 2f
     add $S_SIZEOF, %rbx
@@ -1101,10 +1118,13 @@ sock_new:
     xor %ebx, %ebx
     ret
 2:  mov %ecx, %edx
+    push %rdi
     mov %rbx, %rdi
     xor %eax, %eax
     mov $S_SIZEOF/8, %ecx
     rep stosq
+    pop %rdi
+    mov %edi, S_ROOT(%rbx)
     mov %rdx, %rax
     shl $14, %rax                       # RXRING
     lea sock_rx(%rip), %rcx
@@ -1316,7 +1336,7 @@ udp_input:                              # rsi datagram, edx length
 FN sys_udp_open                         # edi port or 0
     push %rbx
     push %rdi
-    call sock_new
+    call sock_mine
     pop %rdi
     mov $-EMFILE, %rax
     test %rbx, %rbx
@@ -1648,7 +1668,10 @@ tcp_input:
     jae 8f
     cmp $BACKLOG, %edx
     jae 8f
+    push %rdi
+    mov S_ROOT(%rbp), %edi
     call sock_new
+    pop %rdi
 8:  pop %rdx
     pop %rcx
     test %rbx, %rbx
@@ -1733,6 +1756,8 @@ tcp_input:
     xor %ebx, %ebx
     cmp $BACKLOG, %edx
     jae 5f
+    mov (%rsp), %rdi                    # the listener
+    mov S_ROOT(%rdi), %edi
     call sock_new
 5:  pop %rdi
     pop %rdx
@@ -2143,7 +2168,7 @@ FN sys_connect
     call ms_to_ticks
     add ticks(%rip), %rax
     mov %rax, %r13                      # deadline
-    call sock_new
+    call sock_mine
     mov $-EMFILE, %rax
     test %rbx, %rbx
     jz 9f
@@ -2231,7 +2256,7 @@ FN sys_connect
 FN sys_listen                           # edi port -> fd
     push %rbx
     push %rdi
-    call sock_new
+    call sock_mine
     pop %rdi
     mov $-EMFILE, %rax
     test %rbx, %rbx

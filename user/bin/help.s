@@ -180,7 +180,7 @@ manual:                                 # =SUBJECT, or name, summary, details
 .asciz "=System"
 .asciz "mono", "overview of the machine and its protection", ""
 .asciz "ps", "list processes", "CAPS shows what a process may still do:\n  r read files   w write files   n network   s start programs\n  a administration   x capture packets\n"
-.asciz "kill", "stop processes", "kill PID...\n"
+.asciz "kill", "stop processes", "kill PID...\nkill -u NAME    everything a user has running\n"
 .asciz "uptime", "time since boot and processor load", ""
 .asciz "date", "time and date (UTC)", "date [-s]\n  -s  seconds since 1970\n"
 .asciz "sleep", "wait", "sleep SECONDS\n"

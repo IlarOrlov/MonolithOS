@@ -56,6 +56,6 @@ The code is new and has not been audited by anybody else. Do not trust it with s
 - **Processor flaws.** There are no countermeasures against Meltdown, Spectre and similar attacks beyond taking away the cycle counter. The kernel is mapped, though not accessible, while programs run.
 - **Kernel addresses.** The kernel itself is always loaded at the same address.
 - **Data on the wire.** There is no TLS. `fetch`, `nc` and `httpd` send everything readable.
-- **The audit log after a restart.** It is kept in memory only, and holds the last 16 KiB.
+- **The audit log after a restart.** It is kept in memory only, and holds the last 16 KiB, so somebody who causes many entries can push out older ones.
 - **Root.** Root can read every file, capture packets, change the firewall and switch the machine off. It cannot change `/bin` or get into the kernel.
-- **Overload.** One user can still use most of the processor time and fill the volume.
+- **Overload.** One user can still use most of the processor time and fill the volume. Root can always log in and stop this: `kill -u NAME` ends everything a user has running.

@@ -14,7 +14,15 @@ ZERO kernel_pml4, 8
 FN palloc
     push %rdi
     push %rcx
-    movabs $PHYSMAP, %rcx
+    CUR %rcx
+    xor %eax, %eax
+    test %rcx, %rcx                     # still starting up
+    jz 1f
+    cmpl $0, T_EUID(%rcx)
+    je 1f
+    cmpq $ROOT_PAGES, mem_free(%rip)
+    jbe 9f
+1:  movabs $PHYSMAP, %rcx
     mov free_list(%rip), %rax
     test %rax, %rax
     jz 1f
