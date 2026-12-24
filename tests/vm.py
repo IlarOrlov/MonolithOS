@@ -3,6 +3,7 @@ import contextlib
 import json
 import os
 import re
+import select
 import selectors
 import shutil
 import socket
@@ -85,8 +86,12 @@ class VM:
             self.pump(min(left, 0.5))
 
     def send(self, text):
-        self.proc.stdin.write(text.encode("latin-1"))
-        self.proc.stdin.flush()
+        data, pipe = text.encode("latin-1"), self.proc.stdin.fileno()
+        while data:                 # the echo has to be read meanwhile
+            if select.select([], [pipe], [], 0)[1]:
+                data = data[os.write(pipe, data[:4096]):]
+            else:
+                self.pump(0.05)
 
     def settle(self, quiet=0.15, timeout=5):
         """Wait until no output arrives for a moment."""

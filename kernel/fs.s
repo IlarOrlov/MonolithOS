@@ -382,6 +382,8 @@ FN fs_write
     pop %rcx
     test %rax, %rax
     jz 8f
+    test %r15, %r15                     # writing nothing only sets the time
+    jz 71f
     cmp I_SIZE(%rax), %r12
     jbe 71f
     mov %r12, I_SIZE(%rax)

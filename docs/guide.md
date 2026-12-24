@@ -31,6 +31,12 @@ The keyboard layout is US. With `make run-serial` the console is your terminal, 
 
 `ls -l` shows permissions for the owner and for everybody else; there are no groups. `chmod 600 FILE` keeps others out. To delete a file you need write permission on its directory, and you must own the file or the directory, or be root.
 
+```
+find / -type f -perm -002                 files that everybody may change
+find . -name '*.s' -newer hello           sources that changed after the program was built
+ps | tee list | wc -l                     count, and keep the list in a file
+```
+
 Data goes to the disk at once. When the power fails, at most what was written in the last second is lost, and the next start repairs the rest. Without an IDE disk that carries a Monolith volume the system works from a 16 MB RAM disk, and files are gone after switching off. `mono` shows which one is in use.
 
 ## The shell
@@ -120,7 +126,7 @@ sandbox cat notes                may only read files
 sandbox -c none ./unknown        may not open anything
 sandbox -c read,net fetch ...    may read and use the network, but not write
 
-sectest                          44 checks, most of them attacks on this system
+sectest                          49 checks, most of them attacks on this system
 ```
 
 Only scan and capture where you are allowed to.
@@ -133,11 +139,15 @@ Only scan and capture where you are allowed to.
 asm -e > hello.s       an example to start from
 asm hello.s            makes ./hello
 asm -l hello.s         also lists addresses and machine code
-dis hello              back to assembly, with strings and system call names
+dis hello              back to assembly, with labels, strings and system call names
 trace ./hello          every system call with arguments and result
+dbg ./hello            step by step, with breakpoints
+diff old.s hello.s     what has changed
 elf hello              segments and protections
 ```
 
-See [Programming](programming.md) for system calls and conventions.
+See [Programming](programming.md) for an example with `dbg`, system calls and conventions.
 
 ![dis, trace and ps](tools.png)
+
+![dbg finds out which instruction changes a variable](dbg.png)

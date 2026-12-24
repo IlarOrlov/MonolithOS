@@ -9,6 +9,28 @@ import zlib
 from vm import ROOT, machine
 
 
+FACTORIAL = """    .text
+_start: mov $4, %edi
+    call fact
+    mov %rax, result(%rip)
+    xor %edi, %edi
+    mov $SYS_EXIT, %eax
+    syscall
+fact: cmp $1, %edi
+    jbe one
+    push %rdi
+    dec %edi
+    call fact
+back: pop %rdi
+    imul %rdi, %rax
+    ret
+one: mov $1, %eax
+    ret
+    .bss
+result: .skip 8
+"""
+
+
 def png(path, ppm):
     """The binary PPM file that QEMU writes, as PNG."""
     _, size, _, pixels = ppm.split(b"\n", 3)
@@ -43,6 +65,13 @@ def main(folder):
         v.cmd("clear; dis hello | head -n 9; trace ./hello 2>&1 | tail -n 4")
         v.cmd("ps")
         picture("tools")
+        v.put("fact.s", FACTORIAL)
+        v.send("clear; asm fact.s; dbg ./fact\n")
+        for command in "b back", "c", "k", "d", "w result", "p *result":
+            v.expect("dbg> ")
+            v.send(command + "\n")
+        v.expect("dbg> ")
+        picture("dbg")
 
 
 if __name__ == "__main__":

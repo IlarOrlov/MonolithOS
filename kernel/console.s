@@ -8,6 +8,7 @@
 .set KLOG_SIZE, 32768
 .set AUDIT_SIZE, 16384
 .set TTYQ, 4096
+.set LINE_MAX, 510                      # characters in a typed line
 
 ZERO cur_pos, 8                         # cell index, 80..1999
 ZERO cur_full, 8                        # the row is full: wrap before more text
@@ -21,6 +22,8 @@ ZERO klog_head, 8                       # total bytes ever written
 ZERO audit_buf, AUDIT_SIZE
 ZERO audit_head, 8
 ZERO tty_q, TTYQ
+ZERO tty_seen, 8                        # when it was last read from
+ZERO tty_held, 8                        # the serial port has to wait
 ZERO tty_r, 8
 ZERO tty_w, 8
 ZERO tty_line, 512
@@ -577,8 +580,17 @@ klog_append:
 
 # --- input -------------------------------------------------------------------
 
+# When the queue has no room for another line, what comes next is left in the
+# serial port, and the sender waits: pasted text must not get lost because a
+# program waits for the disk.  When nobody has read for five seconds it is
+# dropped after all, or ^C could not get through.
 FN serial_irq
-    mov $COM1+5, %edx
+    mov tty_w(%rip), %rax
+    sub tty_r(%rip), %rax
+    cmp $TTYQ-LINE_MAX-2, %rax
+    ja 3f
+    movb $0, tty_held(%rip)
+0:  mov $COM1+5, %edx
     in %dx, %al
     test $1, %al
     jz 9f
@@ -595,6 +607,11 @@ FN serial_irq
     mov $8, %edi
 2:  call tty_input
     jmp serial_irq
+3:  movb $1, tty_held(%rip)
+    mov ticks(%rip), %rax
+    sub tty_seen(%rip), %rax
+    cmp $5*HZ, %rax
+    ja 0b
 9:  ret
 
 FN kbd_irq
@@ -726,7 +743,7 @@ FN tty_input
     je 2f
     cmp $32, %bl
     jb 9f
-2:  cmp $510, %rcx
+2:  cmp $LINE_MAX, %rcx
     jae 9f
     mov %bl, (%rdx,%rcx)
     incq tty_len(%rip)
@@ -830,7 +847,12 @@ FN tty_read
     jae 4f
     cmpb $10, (%rsi)
     jne 1b
-4:  mov %r13, %rax
+4:  mov ticks(%rip), %rax
+    mov %rax, tty_seen(%rip)
+    cmpb $0, tty_held(%rip)
+    je 41f
+    call serial_irq
+41: mov %r13, %rax
     jmp 6f
 5:  movb $0, tty_eof(%rip)
     xor %eax, %eax

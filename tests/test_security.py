@@ -12,7 +12,7 @@ def attack(cpu, user):
     """sectest attacks the kernel from user mode; every attempt has to fail."""
     with machine(user, cpu=cpu) as v:
         out = v.cmd("sectest", 40)
-        assert re.search(r"\n4\d passed, 0 failed, \d skipped|\n39 passed, 0 failed, 5 skipped", out), out
+        assert re.search(r"\n4\d passed, 0 failed, \d skipped", out), out
         v.check([("sectest | grep -c ' 0 failed'", "1"), ("ps | grep -c sectest", "0"), ("echo alive", "alive")], 40)
 
 
@@ -60,12 +60,34 @@ def test_sandbox():
             ('sandbox -c spawn,read sh -c "cat e; rm e; sandbox -c write,spawn rm e"',
              re.compile(r"^data\ne: operation not permitted\n.*not permitted")),
             ("cat e", "data"), ("sandbox -c read ping -c 1 10.0.2.2", re.compile("not permitted")),
-            ("sandbox su", "su: not available inside a sandbox"), ("sandbox -c bogus ls", re.compile("^sandbox: capabilities are ")),
+            ("sandbox su", "su: does not work in a sandbox or under trace or dbg"), ("sandbox -c bogus ls", re.compile("^sandbox: capabilities are ")),
         ])
         # nobody looks over the shoulder of a program that runs as root: traced, it stays an ordinary one
         for command in "trace user whoami", 'trace sh -c "user whoami"':
             calls = re.findall(r"getuid\(.*= (\d+)", v.cmd(command + " 2>&1"))
             assert calls and set(calls) == {str(1000 << 32 | 1000)}, calls
+
+
+def test_debugger_limits():
+    """dbg gives nobody more than they have, and nothing stays behind."""
+    with machine("root", net=False) as v:
+        v.cmd("cp /bin/pwd /tmp/secret; chmod 711 /tmp/secret; echo c > /tmp/go; chmod 644 /tmp/go")
+        v.send("exit\n")
+        v.login("alice", "alicepassword")
+        v.check([
+            ("/tmp/secret; dbg /tmp/secret; dbg /etc/shadow", "/home/alice\n/tmp/secret: permission denied\n/etc/shadow: permission denied"),
+            ("dbg su < /tmp/go | tail -n 1", "su: does not work in a sandbox or under trace or dbg\nthe program has ended with status 1"),
+            ("sandbox -c read,spawn dbg pwd", "pwd: operation not permitted"), ("sandbox -c read,write,spawn dbg pwd < /tmp/go | grep -c home", "1"),
+            ("sandbox -c read,write,spawn dbg ping 10.0.2.2 < /tmp/go | grep -c 'not permitted'", re.compile("^[1-9]")),
+        ])
+        v.send("dbg sleep 100 < /tmp/go &\n")          # the debugger is killed, its program goes with it
+        v.expect(PROMPT)
+        v.cmd("sleep 1")
+        processes = v.cmd("ps")
+        assert "sleep" in processes, processes
+        pid = re.search(r"^ *(\d+) .*dbg", processes, re.M)[1]
+        v.cmd(f"kill {pid}; sleep 1")
+        v.check([("ps | grep ' sleep$'; ps | grep ' dbg$'", "")])
 
 
 def test_accounts():

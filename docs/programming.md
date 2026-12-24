@@ -25,12 +25,63 @@ hello:
 
 - Programs are loaded at a random address. Refer to data with `NAME(%rip)`; an absolute address is an error.
 - Sections are `.text`, `.rodata`, `.data` and `.bss`. Code cannot be written to and data cannot be executed.
-- The names `SYS_*`, `O_*` and `CAP_*` are built in.
+- The names `SYS_*`, `O_*`, `CAP_*`, `SP_*` and `DB_*` are built in.
+- Labels are kept in the program for `dis` and `dbg`. Those that start with `.L` are left out, and with `asm -s` all of them are.
 - There are no x87, SSE or AVX registers. Using them ends the program.
 - `rdtsc` is not available either; use `SYS_UPTIME`.
 - The stack is 64 KiB. Larger memory comes from `.bss` or `SYS_ALLOC`, up to 64 MiB per process.
 
 `asm` covers the general-purpose instructions of x86-64 and the usual directives. The test suite compares its output with GNU `as` byte by byte.
+
+## Finding mistakes
+
+This program should add up three numbers to 42, but ends with status 43:
+
+```asm
+_start: lea table(%rip), %rsi
+    mov $count, %ecx
+next: add (%rsi), %edi
+    add $4, %rsi
+    dec %ecx
+    jnz next
+    mov $SYS_EXIT, %eax
+    syscall
+    .rodata
+table: .long 10, 20, 12
+    .set count, (. - table) / 4
+```
+
+`dbg` starts it and stops before the first instruction. It shows the instruction that comes next, and which registers have changed since the last stop:
+
+```
+$ dbg ./sum
+./sum is loaded at 0x555a570f8000; h lists the commands
+      b0  _start            lea 0x1019(%rip), %rsi    # table
+dbg> b next
+breakpoint 1 at next
+dbg> c
+breakpoint 1
+rcx 0x0 -> 0x3   rsi 0x7fe0d3ed5800 -> 0x555a570f9110
+      bc  next              add (%rsi), %edi
+dbg> c
+breakpoint 1
+rcx 0x3 -> 0x2   rsi 0x555a570f9110 -> 0x555a570f9114   rdi 0x1 -> 0xb
+      bc  next              add (%rsi), %edi
+```
+
+`%rdi` was 1 before the first number was added: it held the argument count.
+
+| Command | |
+|---|---|
+| `s`, `n` | one instruction; `n` runs a called function to its end |
+| `f` | run until this function returns |
+| `b LABEL`, `d 1`, `c` | set a breakpoint, delete it, run on. `^C` stops a program that does not come to an end |
+| `w LABEL` | run until the 8 bytes there change, and show what changed them |
+| `r`, `p rax+8`, `k` | registers, a value, the top of the stack |
+| `x LABEL`, `u LABEL` | memory, instructions |
+| `set rax 5` | change a register or memory |
+
+`h` lists the rest. Addresses count from the start of the program, as `dis` and `asm -l` show them. Program and debugger share the terminal, so programs that fill the screen, such as `edit`, are hard to follow. `trace` shows the system calls only.
 
 ## In this repository
 
@@ -69,10 +120,10 @@ The third column names the capability that the call needs.
 |---:|---|---|---|
 | 0 | `exit(status)` | | |
 | 1 | `read(fd, buf, len)` | | bytes, 0 at the end; at most 1 MiB per call |
-| 2 | `write(fd, buf, len)` | | bytes; at most 1 MiB per call |
+| 2 | `write(fd, buf, len)` | | bytes; at most 1 MiB per call. Writing 0 bytes to a file sets its time |
 | 3 | `open(path, flags)` | read | descriptor. `O_WRITE` 1, `O_CREATE` 2, `O_TRUNC` 4, `O_APPEND` 8, `O_PRIVATE` 16 (mode 600). Writing also needs *write* |
 | 4 | `close(fd)` | | |
-| 5 | `spawn(path, argv, fds, flags, caps)` | spawn | process number. `fds`: three descriptors for the child, -1 for none, or 0 to inherit. Flags: `SP_BG` 1, `SP_TRACE` 2, `SP_QUIET` 8 |
+| 5 | `spawn(path, argv, fds, flags, caps)` | spawn | process number. `fds`: three descriptors for the child, -1 for none, or 0 to inherit. Flags: `SP_BG` 1, `SP_TRACE` 2, `SP_QUIET` 8 (no message when it crashes), `SP_DEBUG` 16 (stopped, for `debug`) |
 | 6 | `wait(pid, status, nohang)` | | process number; `pid` -1 waits for any child |
 | 7 | `getpid()` | | |
 | 8 | `yield()` | | |
@@ -114,6 +165,9 @@ The third column names the capability that the call needs.
 | 44 | `fw(op, argument)` | admin | 0 status, 1 policy, 2 add rule, 3 delete all, 4 read rule |
 | 45 | `sniff(buf, len, ms)` | raw | one packet |
 | 46 | `shutdown(fd)` | | no more data from this side of a TCP connection |
+| 47 | `debug(op, pid, address, buf, len)` | spawn, write | for a child started with `SP_DEBUG`. 0 wait until it stops, 1 get registers, 2 set them, 3 read memory, 4 write memory, 5 run, 6 run one instruction |
+
+`debug` with operation 0 returns why the child stopped: the number of the exception (1 after a single instruction, 3 for `int3`, 14 for a page fault) or 32 for `^C`. When the child has ended it returns -3, and `wait` gives the exit status.
 
 IP addresses are in network byte order, ports are plain numbers. Exit status 137 means that the process was killed, 128 plus the exception number that it crashed.
 

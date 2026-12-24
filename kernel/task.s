@@ -97,12 +97,26 @@ FN schedule
 4:  LEAVE
     ret
 
-# sleep_on(rdi channel, rsi timeout in ticks or 0)
-#   -> 0 woken, -ETIMEDOUT, -EINTR when the task was killed
-FN sleep_on
+# interrupted() -> rax current task, CF when it must not go on waiting: it was
+# killed, or its debugger wants it.  A write is finished even then, because it
+# could not be made again without sending something twice.
+interrupted:
     CUR %rax
-    cmpl $0, T_KILLED(%rax)
-    jne 2f
+    cmpl $0, T_KILLED(%rax)             # clears CF
+    je 1f
+    testl $TK_KILL, T_KILLED(%rax)
+    jnz 2f
+    mov T_KTOP(%rax), %rcx
+    cmpq $SYS_WRITE, TF_RAX-TF_SIZEOF(%rcx)
+    je 1f
+2:  stc
+1:  ret
+
+# sleep_on(rdi channel, rsi timeout in ticks or 0)
+#   -> 0 woken, -ETIMEDOUT, -EINTR when interrupted
+FN sleep_on
+    call interrupted
+    jc 2f
     mov %rdi, T_WCHAN(%rax)
     movl $0, T_TIMEDOUT(%rax)
     movq $0, T_WAKE(%rax)
@@ -112,9 +126,8 @@ FN sleep_on
     mov %rsi, T_WAKE(%rax)
 1:  movl $TS_SLEEP, T_STATE(%rax)
     call schedule
-    CUR %rax
-    cmpl $0, T_KILLED(%rax)
-    jne 2f
+    call interrupted
+    jc 2f
     cmpl $0, T_TIMEDOUT(%rax)
     jne 3f
     xor %eax, %eax
@@ -173,7 +186,9 @@ FN count_tasks
 
 # kill_task(rdi task): takes effect at its next return to ring 3
 kill_task:
-    movl $1, T_KILLED(%rdi)
+    mov $TK_KILL, %esi
+signal_task:                            # esi TK_*
+    or %esi, T_KILLED(%rdi)
     cmpl $TS_SLEEP, T_STATE(%rdi)
     jne 1f
     movl $TS_RUN, T_STATE(%rdi)
@@ -200,13 +215,15 @@ FN foreground
 3:  xor %eax, %eax
     ret
 
-# ^C: every foreground process that is not shielded
+# ^C: end every foreground process that is not shielded; stop it when it has a
+# debugger
 FN kill_foreground
     push %rbx
     push %rbp
     lea tasks+T_SIZEOF(%rip), %rbx
     mov $NTASK-1, %ebp
-1:  mov T_STATE(%rbx), %eax
+.Leach:
+    mov T_STATE(%rbx), %eax
     dec %eax
     cmp $1, %eax                        # running or sleeping
     ja 2f
@@ -219,16 +236,22 @@ FN kill_foreground
     test %eax, %eax
     jz 2f
     mov %rbx, %rdi
-    call kill_task
+    mov $TK_KILL, %esi
+    testl $TFL_DEBUG, T_FLAGS(%rbx)
+    jz 1f
+    cmpl $0, T_DSTOP(%rbx)              # its debugger has it already
+    jne 2f
+    mov $TK_BREAK, %esi
+1:  call signal_task
 2:  add $T_SIZEOF, %rbx
     dec %ebp
-    jnz 1b
+    jnz .Leach
     pop %rbp
     pop %rbx
     ret
 
 # find_task(edi pid) -> rax task or 0
-find_task:
+FN find_task
     lea tasks+T_SIZEOF(%rip), %rax
     mov $NTASK-1, %ecx
 1:  cmpl $TS_FREE, T_STATE(%rax)
@@ -538,7 +561,8 @@ rand_page:
     shl $12, %rax
     ret
 
-# find_program(): spawn_path -> exec_*; rax 0/-errno, edx set-uid flag
+# find_program(r12d spawn flags): spawn_path -> exec_*; rax 0/-errno, edx set-uid
+# flag
 find_program:
     movq $0, exec_ptr(%rip)
     lea spawn_path(%rip), %rdi
@@ -560,7 +584,10 @@ find_program:
     mov %rax, exec_ino(%rip)
     mov %eax, %edi
     mov $1, %esi                        # execute permission
-    call fs_access
+    test $SP_DEBUG, %r12d
+    jz 2f
+    mov $5, %esi                        # a debugger shows what is in the file
+2:  call fs_access
     test %rax, %rax
     js 3f
     mov exec_ino(%rip), %edi
@@ -713,7 +740,7 @@ do_spawn:
     jne 9f                              # never elevate out of a sandbox
     testl $TFL_TRACE, T_FLAGS(%r15)
     jnz 9f
-    test $SP_TRACE, %r12d
+    test $SP_TRACE|SP_DEBUG, %r12d
     jnz 9f
     cmp $CAP_ALL, %r13d
     jne 9f
@@ -722,7 +749,7 @@ do_spawn:
 9:  mov %edx, T_EUID(%rbx)
     and %r13d, %ecx
     mov %ecx, T_CAPS(%rbx)
-    and $SP_BG|SP_TRACE|SP_QUIET, %r12d # flag bits equal the TFL_ ones
+    and $SP_BG|SP_TRACE|SP_QUIET|SP_DEBUG, %r12d    # equal to the TFL_ bits
     mov T_FLAGS(%r15), %eax
     and $TFL_BG|TFL_TRACE, %eax
     or %r12d, %eax
@@ -762,7 +789,13 @@ do_spawn:
     mov $32, %edx
     call strlcpy
     movl $TS_RUN, T_STATE(%rbx)
-    mov T_PID(%rbx), %eax
+    test $SP_DEBUG, %r12d
+    jz 15f
+    movl $TS_SLEEP, T_STATE(%rbx)       # as if after a single step
+    movl $1+1, T_DSTOP(%rbx)
+    lea T_DSTOP(%rbx), %rax
+    mov %rax, T_WCHAN(%rbx)
+15: mov T_PID(%rbx), %eax
     jmp .Lsp_out
 .Lsp_nomem2:
     cmp $3, %r8d                        # drop saved argument pages
@@ -936,6 +969,10 @@ FN do_exit
     jne 5f
     movl $1, T_PPID(%rax)
     orl $TFL_BG, T_FLAGS(%rax)
+    testl $TFL_DEBUG, T_FLAGS(%rax)     # nobody could let it go on
+    jz 5f
+    mov %rax, %rdi
+    call kill_task
 5:  add $T_SIZEOF, %rax
     dec %ecx
     jnz 4b

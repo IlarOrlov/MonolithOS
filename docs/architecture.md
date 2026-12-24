@@ -36,6 +36,8 @@ Scheduling is round-robin. A process that waits sleeps on the address of the obj
 
 System calls use `syscall` and `sysret`. The kernel runs with interrupts off, so its data needs no locks. Calls that can take long, such as writing a megabyte to the terminal, let interrupts and other programs in between two steps. `sys_table` in `kernel/file.s` holds the handler of each call and the capability it needs; the dispatcher checks this capability in one place before any handler runs.
 
+A child started with `SP_DEBUG` stops before its first instruction, at every exception and at `^C`, and sleeps in the kernel until its parent lets it go on. The parent reads and changes its registers and memory with the `debug` call. Breakpoints are the business of the debugger, which writes `int3` into the child's copy of the code. The child ends with its debugger.
+
 Kernel code touches user memory only through `copy_from_user` and its relatives. They check the range, open SMAP for the duration of the copy, and turn a page fault into `-EFAULT`.
 
 ## Files
@@ -61,6 +63,8 @@ The firewall sees every incoming packet before the protocols do. Replies to conn
 ## Console
 
 The VGA text screen understands a subset of the ANSI escape sequences (cursor position, erase, colours) and wraps lines the way a VT100 does. The first serial port shows the same text, and both keyboard and serial line work as input. The status bar in the first line belongs to the kernel; programs cannot write to it.
+
+Input waits in a queue of 4 KiB until a program reads it. When more arrives on the serial line, which happens with pasted text, the rest stays in the serial port and the sender has to wait, so nothing is lost. After 5 seconds in which nobody reads, the kernel takes and drops what does not fit, as it might contain a `^C`.
 
 Only foreground programs can read from the terminal and change its mode. A program is in the background if it was started there, if an ancestor was, or if its parent ended without waiting for it. Every login starts a new session, and programs from earlier sessions lose the terminal: what they write is discarded.
 

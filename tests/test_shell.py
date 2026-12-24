@@ -1,5 +1,6 @@
 """The command language."""
 import functools
+import hashlib
 import http.server
 import os
 import random
@@ -118,6 +119,27 @@ def test_typing_ahead():
         v.send("\x03")
         assert v.expect(PROMPT, 5) == "^C\n"
         v.check([("echo still here", "still here")])
+
+
+def test_paste():
+    """Long text arrives complete, even when nobody reads it for a while."""
+    rnd = random.Random(1)
+    lines = ["".join(rnd.choice("abc def%$(),#0123") for _ in range(rnd.choice([5, 30, 70, 505]))) for _ in range(300)]
+    text = "\n".join(lines) + "\n"
+    with machine(net=False) as v:
+        v.send("sleep 2; cat > big\n" + text + "\x04")
+        v.expect(PROMPT, 30)
+        v.check([("sha256 big", hashlib.sha256(text.encode()).hexdigest() + "  big")])
+        v.send("sleep 100\n")
+        time.sleep(6)
+        v.send(text)                # ^C gets past what nobody wants
+        time.sleep(0.5)
+        start = time.time()
+        v.send("\x03")
+        v.expect(PROMPT)
+        assert time.time() - start < 1, "^C had to wait"
+        v.settle()
+        v.check([("echo alive", "alive")])
 
 
 def nonsense(seed):

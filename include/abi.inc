@@ -48,7 +48,8 @@
 .set SYS_FW,        44
 .set SYS_SNIFF,     45
 .set SYS_SHUTDOWN,  46
-.set NSYS,          47
+.set SYS_DEBUG,     47
+.set NSYS,          48
 
 .set EPERM, 1
 .set ENOENT, 2
@@ -93,6 +94,26 @@
 .set SP_BG, 1
 .set SP_TRACE, 2
 .set SP_QUIET, 8                        # no console message when it faults
+.set SP_DEBUG, 16                       # stopped, for debug() by its parent
+
+# debug() operations
+.set DB_WAIT, 0                         # until it stops -> exception, DB_BREAK
+.set DB_GETREGS, 1
+.set DB_SETREGS, 2
+.set DB_READ, 3                         # memory
+.set DB_WRITE, 4
+.set DB_RUN, 5
+.set DB_STEP, 6                         # one instruction
+.set DB_BREAK, 32                       # ^C
+# registers of a stopped process (152 bytes): r15 r14 r13 r12 r11 r10 r9 r8 rbp
+# rdi rsi rdx rcx rbx rax rip flags rsp, then the address of a page fault
+.set DR_RDI, 72
+.set DR_RAX, 112
+.set DR_RIP, 120
+.set DR_FLAGS, 128
+.set DR_RSP, 136
+.set DR_ADDR, 144
+.set DR_SIZEOF, 152
 
 # Capabilities.  A process can only ever lose them.
 .set CAP_READ,  1       # open files for reading, list directories

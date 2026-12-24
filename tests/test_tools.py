@@ -10,7 +10,7 @@ import time
 
 from screen import Screen
 from web import web
-from vm import ROOT, machine
+from vm import PROMPT, ROOT, machine
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -34,6 +34,36 @@ def test_text_tools():
             ("seq 100000 | tail -n 1; seq 100000 | head -n 1", "100000\n1"), ("cat f | cat - n | wc -l", re.compile("^(8|4)$|no such")),
             ("strings /bin/echo | grep -c 'no such file'", "1"), ("entropy f", re.compile("^3.503 bits/byte +32 bytes  f: text")),
             ("rand 4 | wc -c; rand | wc -c", "9\n65"), ("uptime", re.compile("^up 0 days 00:00:0")),
+        ])
+
+
+def test_find_and_compare():
+    """find, diff, tee, touch."""
+    with machine(net=False) as v:
+        v.cmd("mkdir -p t/sub/deep; echo one > t/a.txt; echo two > t/sub/b.txt; echo x > t/sub/deep/c.s; chmod 666 t/sub/b.txt")
+        v.cmd("head -c 3000 /bin/sh > t/big; mkdir t/empty")
+        v.check([
+            ("find t | sort", "t\nt/a.txt\nt/big\nt/empty\nt/sub\nt/sub/b.txt\nt/sub/deep\nt/sub/deep/c.s"),
+            ("cd t; find -name '*.txt' | sort; cd", "./a.txt\n./sub/b.txt"), ("find t -name '?.s'", "t/sub/deep/c.s"),
+            ("find t -name 'b*' ! -name '*.txt'", "t/big"), ("find t/sub -type d | sort", "t/sub\nt/sub/deep"),
+            ("find t -perm -002", "t/sub/b.txt"), ("find t -perm 666", "t/sub/b.txt"), ("find t -size +2k", "t/big"),
+            ("find t -type f -size -5c | sort", "t/a.txt\nt/sub/b.txt\nt/sub/deep/c.s"), ("find t -size 3000c", "t/big"), ("find t -type f -size 6 ", "t/big"),
+            ("find /bin/sh /etc/passwd -user root", "/bin/sh\n/etc/passwd"), ("find t -user root", ""), ("find t -user alice -type f | wc -l", "4"),
+            ("find t/a.txt nowhere; echo $?", "t/a.txt\nnowhere: no such file or directory\n1"), ("find t -type x", "find: -type x: not a possible value"),
+            ("find t -size 5q", "find: -size 5q: not a possible value"), ("find t -name", re.compile("^usage")), ("find t -frob 1", re.compile("^usage")),
+            ("find / -name shadow", "/etc/shadow\n/root: permission denied"), ("find /home/nobody; echo $?", re.compile("no such file or directory\n1$")),
+            # diff
+            ("seq 9 > 9; grep -v 5 9 > 8; diff 9 8; echo $?", "--- 9\n+++ 8\n@@ -2,7 +2,6 @@\n 2\n 3\n 4\n-5\n 6\n 7\n 8\n1"),
+            ("diff 9 9; echo $?", "0"), ("diff 9 nowhere; echo $?", "nowhere: no such file or directory\n2"), ("diff 9; echo $?", "usage: diff FILE1 FILE2\n2"),
+            ("diff /bin/sh /bin/ls; echo $?", "Binary files /bin/sh and /bin/ls differ\n1"), ("diff /bin/sh /bin/sh; echo $?", "0"),
+            ("echo -n a > n; echo a > m; diff n m", "--- n\n+++ m\n@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+a"),
+            # tee
+            ("seq 3 | tee x y | wc -l; cat x y | wc -l", "3\n6"), ("seq 2 | tee -a x > /dev/null; wc -l x", "5 x"),
+            ("seq 3 | tee /etc/no x; echo $?", "/etc/no: permission denied\n1\n2\n3\n1"), ("tee", re.compile("^usage")),
+            # touch
+            ("touch new; wc -c new; echo data > old; sleep 1; echo later > ref; sleep 1; find old -newer ref", "0 new"),
+            ("touch old; find old -newer ref; cat old", "old\ndata"),
+            ("touch /etc/no; echo $?", "/etc/no: permission denied\n1"), ("touch", re.compile("^usage")),
         ])
 
 
@@ -122,6 +152,95 @@ count: .skip 4
         assert re.match(rf" +{0xe8 + size - 2:x}   0f 05 +syscall", listing), (size, listing)
 
 
+BUGGY = """.text
+_start: mov $5, %edi
+    call fact
+    mov %eax, result(%rip)
+    xor %edi, %edi
+    lea text(%rip), %rsi
+    mov $16, %edx
+    mov $SYS_READ, %eax
+    syscall
+    xor %ecx, %ecx
+    div %ecx
+wrong:  ud2
+loop:   inc %rbx
+    jmp loop
+fact:   cmp $1, %edi
+    jbe one
+    push %rdi
+    dec %edi
+    call fact
+back:   pop %rdi
+    imul %edi, %eax
+    ret
+one:    mov $1, %eax
+    ret
+.bss
+result: .skip 8
+text:   .skip 16
+"""
+
+
+def test_debugger():
+    """Labels in programs; dbg steps, stops, watches and changes them."""
+    with machine(net=False) as v:
+        v.put("t.s", BUGGY)
+        v.check([
+            ("asm t.s; asm -s -o bare t.s; dis t | grep -c '^[a-z]*:$'; dis bare | grep -c '^[a-z]*:$'", "5\n0"),
+            ("dis t | grep -c 'call .*# fact'; dis t | grep -c '# result'", "2\n1"),
+            ("dbg; dbg nothing; dbg ./t.s; echo $?", "usage: dbg PROGRAM [ARGS...]\nnothing: no such file or directory\ndbg: ./t.s is not a program\n1"),
+        ])
+        v.send("dbg ./t\n")
+        v.expect("dbg> ")
+        for command, want in [
+            ("b back", "^breakpoint 1 at back$"), ("c", r"^breakpoint 1\nrax 0x0 -> 0x1 [\s\S]* back +pop %rdi$"), ("", r"rdi 0x1 -> 0x2 "),
+            ("k", r"rsp\+08  [0-9a-f]{16}  back\n"), ("d", "^$"), ("f", r"_start\+0xa|back"), ("start", r"_start +mov \$5, %edi$"),
+            ("s", r"^rdi 0x1 -> 0x5\n +b5  _start\+0x5 +call 0xe0    # fact$"), ("n", r"^rax 0x0 -> 0x78 .*\n +ba  _start\+0xa "),
+            ("start", ""), ("s 2", r" e0  fact +cmp \$1, %edi$"), ("f", r" ba  _start\+0xa "), ("p rax", "^0x78   120   'x'$"), ("p rax*2", "not understood"),
+            ("w result", r"^result changed from 0x0 to 0x78 by\n +ba  _start\+0xa .*result\n"), ("p *result", r"^0x78 "), ("p nowhere", "^nowhere is no register or label$"),
+            ("c\nhello", r"^(hello\n)?stopped: the division has no result\n"), ("x text", r" 2108   68 65 6c 6c 6f 0a 00 .*hello\."), ("u wrong 1", r"^ +d9  wrong +ud2$"),
+            ("set rip wrong", "^$"), ("s", "^stopped: not a valid instruction"), ("set rip 0xffffffff80100000", "^not possible$"), ("set rip loop", "^$"),
+            ("c\x03", r"^(\^C\n)?stopped: \^C\nrbx 0x0 -> 0x[0-9a-f]+ [\s\S]*loop"), ("set rip one", ""), ("set rax 7", "^$"), ("p rax + 1", "^0x8 "),
+            ("set rip _start+0x5", "^$"), ("set rdi 1", ""), ("b _start+0xa", "^breakpoint 1 at"), ("c", "^breakpoint 1\n"), ("s", ""), ("b", "^breakpoint 1 at _start\\+0xa$"),
+            ("start", "mov"), ("c", "^breakpoint 1\n"), ("set rip 0x10", ""), ("c", "^stopped: no access to 0x"), ("h", "breakpoint"), ("frob", "h lists the commands"),
+        ]:
+            if command[1:2] == "\n" or command[1:2] == "\x03":        # the program runs before it gets this
+                v.send(command[0] + "\n")
+                time.sleep(0.5)
+                v.send(command[1:].lstrip("\n") + ("" if "\x03" in command else "\n"))
+            else:
+                v.send(command + "\n")
+            got = v.expect("dbg> ").split("\n", 1)[-1].strip("\n")
+            assert re.search(want, got), (command, got)
+        v.send("q\n")
+        v.expect(PROMPT)
+        v.check([
+            ("ps | grep -c ' ./t'", "0"), ("dbg ./t < /dev/null | wc -l", "2"),
+            ("dbg ./bare 1 2 < /dev/null | tail -n 1", re.compile(r"^ +b0 +mov \$5, %edi$")),
+            ("echo c > go; dbg pwd < go | tail -n 2", "/home/alice\nthe program has ended with status 0"),
+            ("echo 'set rip 0xd9' > go; echo c >> go; dbg ./t < go | tail -n 2 | grep -c 'd9  wrong'", "1"),
+        ])
+
+
+def test_documented_session():
+    """The example in docs/programming.md behaves as it says there."""
+    with open(os.path.join(ROOT, "docs", "programming.md")) as f:
+        text = f.read().split("## Finding mistakes")[1]
+    source, session = (re.search(p, text, re.S)[1] for p in (r"```asm\n(.*?)```", r"```\n\$ (dbg.*?)```"))
+
+    def plain(output):                          # addresses differ from run to run
+        return re.sub(r"0x[57][0-9a-f]{11}", "ADDRESS", output).strip()
+    with machine(net=False) as v:
+        v.put("sum.s", source)
+        v.check([("asm sum.s; ./sum; echo $?", "43")])
+        start = len(v.log)
+        for line in [session.split("\n")[0], *re.findall("^dbg> (.*)$", session, re.M)]:
+            v.send(line + "\n")
+            v.expect("dbg> ")
+        assert plain(v.log[start:].rsplit("dbg> ", 1)[0]) == plain(session)
+
+
 def host(script, *args):
     result = subprocess.run([sys.executable, os.path.join(HERE, script), *args], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-3000:]
@@ -130,6 +249,11 @@ def host(script, *args):
 def test_assembler_against_gnu():
     """Random programs: the same bytes as GNU as."""
     host("asm_fuzz.py", "1500")
+
+
+def test_diff_against_gnu():
+    """Random files: diff's output is correct and as short as GNU's."""
+    host("diff_fuzz.py", "500")
 
 
 def test_disassembler_against_gnu():

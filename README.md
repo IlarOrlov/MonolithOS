@@ -1,8 +1,8 @@
 # Monolith
 
-A complete operating system for 64-bit PCs, written entirely in x86-64 assembly (AT&T syntax): boot loader, kernel, file system, network stack, shell and 60 programs. No C, no libraries, no code from elsewhere.
+A complete operating system for 64-bit PCs, written entirely in x86-64 assembly (AT&T syntax): boot loader, kernel, file system, network stack, shell and 65 programs. No C, no libraries, no code from elsewhere.
 
-It is built for security work and low-level development. You can write, assemble, disassemble, trace and sandbox programs on the machine itself, and `sectest` attacks the running system to show that its defences hold.
+It is built for security work and low-level development. You can write, assemble, debug, trace and sandbox programs on the machine itself, and `sectest` attacks the running system to show that its defences hold.
 
 ![mono, a program assembled on the machine, a sandbox and sectest](docs/overview.png)
 
@@ -35,11 +35,11 @@ power off                                switch off
 
 **Tools for security work.** `fw` firewall, `scan` port scanner, `sniff` packet capture, `audit` security log with port scan detection, `fim` file integrity monitor, `vault` encrypted files, `sandbox`, `entropy`, `wipe`, `strings`, `hexdump`, `sha256`.
 
-**Tools for development.** `asm` assembler for the syntax the system itself is written in, `dis` disassembler, `trace` for system calls, `elf` inspector, `edit` full-screen editor with highlighting that builds and runs what you write, `calc`, `bench`, and a shell with pipes, variables, conditions and loops.
+**Tools for development.** `asm` assembler for the syntax the system itself is written in, `dis` disassembler, `dbg` debugger with breakpoints and watched variables, `trace` for system calls, `elf` inspector, `edit` full-screen editor with highlighting that builds and runs what you write, `diff`, `find`, `calc`, `bench`, and a shell with pipes, variables, conditions and loops.
 
 **Network.** Its own TCP/IP: DHCP, DNS, ping, TCP with SYN cookies and congestion control, an HTTP client (`fetch`), a web server (`httpd`) and `nc`.
 
-**Small and quick.** The kernel image with all 60 programs is about 350 KiB. In QEMU, with the processor emulated in software, the login prompt appears 0.4 seconds after switching on, and a running system with a shell uses 1.2 MB of memory.
+**Small and quick.** The kernel image with all 65 programs is about 400 KiB. In QEMU, with the processor emulated in software, the login prompt appears 0.4 seconds after switching on, and a running system with a shell uses 1.2 MB of memory.
 
 ![The editor](docs/editor.png)
 

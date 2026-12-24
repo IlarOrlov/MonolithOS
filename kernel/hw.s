@@ -139,7 +139,10 @@ FN timer_tick
     jmp 3f
 2:  add %rax, idle_ticks(%rip)
 3:  call wake_sleepers
-    mov ticks(%rip), %rax
+    cmpb $0, tty_held(%rip)
+    je 31f
+    call serial_irq
+31: mov ticks(%rip), %rax
     cmp next_net(%rip), %rax
     jb 4f
     add $HZ/10, %rax

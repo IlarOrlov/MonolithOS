@@ -69,7 +69,13 @@ FN user_return_work
     movb $0, need_resched(%rip)
     call schedule
     jmp 1b
-2:  mov $137, %edi
+2:  testl $TK_KILL, T_KILLED(%rax)
+    jnz 4f
+    movl $0, T_KILLED(%rax)
+    mov $DB_BREAK, %edi
+    call debug_stop
+    jmp 1b
+4:  mov $137, %edi
     jmp do_exit
 3:  ret
 
@@ -86,6 +92,7 @@ FN breathe
     call schedule
 1:  CUR %rax
     mov T_KILLED(%rax), %eax
+    and $TK_KILL, %eax
     ret
 
 FN trap_handler
@@ -166,8 +173,15 @@ user_fault:
     cmp $14, %rcx                       # only page faults have an address
     je 1f
     xor %r9d, %r9d
-1:
-    mov %rcx, %r12
+1:  testl $TFL_DEBUG, T_FLAGS(%rax)
+    jz 1f
+    mov %r9, T_DADDR(%rax)
+    mov %ecx, %edi
+    call debug_stop
+    pop %r12
+    pop %rbx
+    ret
+1:  mov %rcx, %r12
     mov TF_RIP(%rbx), %r8
     mov T_PID(%rax), %esi
     lea T_NAME(%rax), %rdx

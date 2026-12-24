@@ -111,7 +111,7 @@ $(B)/host/shim.o: tests/host/shim.s tests/host/user.inc $(INC)
 	$(AS) -Itests/host -Iinclude -o $@ $<
 $(B)/host/%: $(B)/host/%.o $(B)/host/shim.o $(B)/host/libmono.a
 	$(LD) --gc-sections -z noexecstack -o $@ $< $(B)/host/shim.o $(B)/host/libmono.a
-host: $(addprefix $(B)/host/,asm dis)
+host: $(addprefix $(B)/host/,asm dis diff)
 
 run: $(IMAGE)
 	$(QEMU) $(QFLAGS) -drive file=$(IMAGE),format=raw,if=ide -serial stdio

@@ -111,7 +111,7 @@
 .set T_EUID, 16
 .set T_CAPS, 20
 .set T_FLAGS, 24
-.set T_KILLED, 28
+.set T_KILLED, 28                       # TK_* below
 .set T_CR3, 32
 .set T_KTOP, 40
 .set T_KRSP, 48
@@ -129,6 +129,8 @@
 .set T_FDS, 144
 .set T_CWD, 272
 .set T_SESSION, 528                     # login it belongs to, see foreground
+.set T_DSTOP, 532                       # stopped for its debugger: why, plus 1
+.set T_DADDR, 536                       # address of its last page fault
 .set T_SIZEOF, 1024
 .set T_SHIFT, 10
 .set NTASK, 64
@@ -144,6 +146,10 @@
 .set TFL_TRACE, 2
 .set TFL_SHIELD, 4
 .set TFL_QUIET, 8
+.set TFL_DEBUG, 16
+
+.set TK_KILL, 1
+.set TK_BREAK, 2                        # ^C: stop it for its debugger
 
 .set MAX_USER_PAGES, 16384              # 64 MiB per process
 .set USTACK_PAGES, 16

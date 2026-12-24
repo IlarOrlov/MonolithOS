@@ -1,6 +1,6 @@
 # Security
 
-What Monolith defends against: programs that try to take over the kernel or other users' data, users who try to become root, and hosts on the network that send whatever they like. `sectest` tries 44 things on the running system and reports each one, and `make test` runs it as a user, as root and on a processor without the newer features.
+What Monolith defends against: programs that try to take over the kernel or other users' data, users who try to become root, and hosts on the network that send whatever they like. `sectest` tries 49 things on the running system and reports each one, and `make test` runs it as a user, as root and on a processor without the newer features.
 
 ## Memory
 
@@ -13,6 +13,8 @@ What Monolith defends against: programs that try to take over the kernel or othe
 ## Rights
 
 Every process has six capabilities: `read` and `write` files, `net`, `spawn`, `admin`, `raw` (packet capture). `ps` shows them. A process can give them up and never gets them back, and its children cannot have more than it has. This also holds for set-uid programs: in a sandbox `su` gains nothing.
+
+A debugger could be a way around all this, so it works only on its own children, only on those started for it, and only while they have no right that the debugger lacks. Set-uid programs run without root's rights under `dbg` and `trace`, and a program that may be run but not read cannot be debugged. The kernel accepts neither registers that point outside of user memory nor flags that belong to the system.
 
 The system uses this itself. `httpd` gives up root after opening its port, and each request runs in a process that can only read files.
 

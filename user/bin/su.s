@@ -41,7 +41,7 @@ FN main
     mov $2000, %edi
     SYS SLEEP
 7:  DIE "su: authentication failed\n"
-8:  DIE "su: not available inside a sandbox\n"
+8:  DIE "su: does not work in a sandbox or under trace or dbg\n"
 3:  mov %rbx, %rdi
     call user_by_name
     cmp $-1, %eax

@@ -356,3 +356,34 @@ FN user_page
 3:  pop %r12
     pop %rbx
     ret
+
+# user_frame(rdi pml4 phys, rsi va) -> rax kernel address of that byte of a
+# process, 0 when it has no page there
+FN user_frame
+    xor %eax, %eax
+    movabs $USER_TOP, %rcx
+    cmp %rcx, %rsi
+    jae 3f
+    movabs $PHYSMAP, %r8
+    movabs $0x000ffffffffff000, %r9
+    mov $39, %ecx
+1:  add %r8, %rdi
+    mov %rsi, %rax
+    shr %cl, %rax
+    and $511, %eax
+    mov (%rdi,%rax,8), %rdi
+    mov %edi, %eax
+    not %eax
+    test $PTE_P|PTE_U, %al
+    jnz 2f
+    and %r9, %rdi
+    sub $9, %ecx
+    cmp $12, %ecx
+    jae 1b
+    mov %rsi, %rax
+    and $4095, %eax
+    add %rdi, %rax
+    add %r8, %rax
+    ret
+2:  xor %eax, %eax
+3:  ret

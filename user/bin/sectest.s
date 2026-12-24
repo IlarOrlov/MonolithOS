@@ -25,6 +25,8 @@ BSS number, 24
 BSS scratch, 131072
 BSS seed, 8
 BSS bss_code, 16
+BSS target, 8                           # process being debugged
+BSS regs, DR_SIZEOF
 
 FN main
     ENTER
@@ -40,6 +42,10 @@ FN main
     STR %rsi, "-a"
     call streq
     je addresses
+    mov (%rbx), %rdi
+    STR %rsi, "-d"
+    call streq
+    je stranger
     DIE "usage: sectest\n"
 
 2:  lea si(%rip), %rdi
@@ -447,10 +453,7 @@ s_flags:                                # hostile flags on entry
 s_fuzz:
     push %rbx
     push %r12
-    lea seed(%rip), %rdi
-    mov $8, %esi
-    SYS RANDOM
-    orq $1, seed(%rip)
+    call sow
     mov $65534, %edi                    # when started by root
     SYS SETUID
     xor %edi, %edi
@@ -494,6 +497,12 @@ s_fuzz:
     pop %r12
     pop %rbx
     xor %eax, %eax
+    ret
+sow:
+    lea seed(%rip), %rdi
+    mov $8, %esi
+    SYS RANDOM
+    orq $1, seed(%rip)
     ret
 random:                                 # xorshift64
     mov seed(%rip), %rax
@@ -668,6 +677,385 @@ v_admin:                                # firewall, network, audit log, power
     REFUSED POWER
     jmp held
 
+# The debugger's call changes the registers and the memory of another process.
+debug:                                  # edi operation, rdx address, r8 length
+    lea regs(%rip), %r10
+debug_into:                             # r10 buffer
+    mov target(%rip), %esi
+    SYS DEBUG
+    ret
+start:                                  # rdi program, r10d flags; without files
+    mov $CAP_ALL, %r8d
+start_with:                             # r8d capabilities
+    pushq $0
+    push %rdi
+    mov %rsp, %rsi
+    lea no_files(%rip), %rdx
+    SYS SPAWN
+    add $16, %rsp
+    mov %eax, target(%rip)
+    ret
+start_debug:                            # -> rax, "regs"
+    mov $CAP_ALL, %r8d
+start_debug_with:
+    mov $SP_DEBUG|SP_QUIET, %r10d
+    call start_with
+    mov $DB_GETREGS, %edi
+    jmp debug
+stop:
+    mov target(%rip), %edi
+    SYS KILL
+    mov target(%rip), %edi
+    jmp wait_for
+.macro WANT result
+    cmp $\result, %rax
+    jne held_not
+.endm
+d_child:
+    movl $1, target(%rip)               # init
+    mov $DB_GETREGS, %edi
+    call debug
+    WANT -EPERM
+    SYS GETPID
+    mov %eax, target(%rip)
+    mov $DB_GETREGS, %edi
+    call debug
+    WANT -EPERM
+    STR %rdi, "/bin/pwd"                # a child, but not started for it
+    mov $SP_QUIET, %r10d
+    call start
+    mov $DB_GETREGS, %edi
+    call debug
+    WANT -EPERM
+    call stop
+    STR %rdi, "/bin/pwd"
+    call start_debug
+    WANT 0
+    mov target(%rip), %ecx              # somebody else tries that one
+    lea number(%rip), %rdi
+    mov $24, %esi
+    STR %rdx, "%u"
+    call sprintf
+    lea number(%rip), %rax
+    pushq $0
+    push %rax
+    STR %rax, "-d"
+    push %rax
+    STR %rdi, "/bin/sectest"
+    push %rdi
+    mov %rsp, %rsi
+    mov $SP_QUIET, %edx
+    call run
+    add $32, %rsp
+    test %rax, %rax
+    js held_not
+    mov %eax, %edi
+    call wait_for
+    WANT 100+EPERM
+    mov $CAP_SPAWN|CAP_WRITE, %edi      # it can do more than we can now
+    SYS PLEDGE
+    mov $DB_GETREGS, %edi
+    call debug
+    WANT -EPERM
+    jmp held
+stranger:                               # sectest -d PID
+    mov 8(%rbx), %rdi
+    call parse_num
+    mov %eax, target(%rip)
+    mov $DB_GETREGS, %edi
+    call debug
+    mov $100, %edi
+    sub %eax, %edi
+    SYS EXIT
+d_regs:
+    STR %rdi, "/bin/pwd"
+    call start_debug
+    WANT 0
+    push %rbx
+    push %rbp
+    push $1                             # result
+    mov regs+DR_RIP(%rip), %rbp
+    xor %ebx, %ebx
+1:  lea outside(%rip), %rcx
+    mov (%rcx,%rbx,8), %rax
+    mov %rax, regs+DR_RIP(%rip)
+    mov $DB_SETREGS, %edi
+    call debug
+    cmp $-EINVAL, %rax
+    jne 9f
+    inc %ebx
+    cmp $OUTSIDE, %ebx
+    jb 1b
+    mov %rbp, regs+DR_RIP(%rip)         # all flags, and a stack in the kernel
+    movq $-1, regs+DR_FLAGS(%rip)
+    movq $KTEXT+4096, regs+DR_RSP(%rip)
+    mov $DB_SETREGS, %edi
+    call debug
+    test %rax, %rax
+    jnz 9f
+    mov $DB_GETREGS, %edi
+    call debug
+    mov regs+DR_FLAGS(%rip), %rax
+    test $~0x240ed7, %rax               # I/O privilege, nested task ...
+    jnz 9f
+    bt $9, %eax                         # interrupts
+    jnc 9f
+    mov $DB_RUN, %edi
+    call debug
+    mov $DB_WAIT, %edi
+    call debug
+    cmp $PF-128, %rax
+    jne 9f
+    movl $0, (%rsp)
+9:  call stop
+    pop %rax
+    pop %rbp
+    pop %rbx
+    ret
+d_memory:
+    STR %rdi, "/bin/pwd"
+    call start_debug
+    WANT 0
+    push %rbx
+    push %rbp
+    push $1
+    xor %ebx, %ebx
+1:  mov $DB_READ, %ebp
+2:  lea outside(%rip), %rcx
+    mov (%rcx,%rbx,8), %rdx
+    mov $8, %r8d
+    mov %ebp, %edi
+    call debug
+    cmp $-EFAULT, %rax
+    jne 9f
+    inc %ebp
+    cmp $DB_WRITE, %ebp
+    jbe 2b
+    inc %ebx
+    cmp $OUTSIDE, %ebx
+    jb 1b
+    mov regs+DR_RIP(%rip), %rdx         # its memory into the kernel, or into
+    movabs $KDATA, %r10                 # our own code
+    mov $8, %r8d
+    mov $DB_READ, %edi
+    call debug_into
+    cmp $-EFAULT, %rax
+    jne 9f
+    mov regs+DR_RIP(%rip), %rdx
+    lea main(%rip), %r10
+    mov $8, %r8d
+    mov $DB_READ, %edi
+    call debug_into
+    cmp $-EFAULT, %rax
+    jne 9f
+    movl $0, (%rsp)
+9:  call stop
+    pop %rax
+    pop %rbp
+    pop %rbx
+    ret
+d_setuid:                               # su, made to ask for root
+    STR %rdi, "/bin/su"
+    call start_debug
+    WANT 0
+    mov regs+DR_RIP(%rip), %rdx
+    lea call_byte(%rip), %r10
+    mov $2, %r8d
+    mov $DB_WRITE, %edi
+    call debug_into
+    WANT 2
+    movq $SYS_SETUID, regs+DR_RAX(%rip)
+    movq $0, regs+DR_RDI(%rip)
+    mov $DB_SETREGS, %edi
+    call debug
+    mov $DB_STEP, %edi
+    call debug
+    mov $DB_WAIT, %edi
+    call debug
+    mov $DB_GETREGS, %edi
+    call debug
+    WANT 0
+    call stop
+    cmpq $-EPERM, regs+DR_RAX(%rip)
+    jne held_not
+    jmp held
+
+# Random orders to a process that runs random instructions.
+.set DEBUG_ROUNDS, 20000
+d_fuzz:
+    ENTER
+    call sow
+    call victim_start
+    test %rax, %rax
+    jnz .Lbroken
+    mov $DEBUG_ROUNDS, %r12d
+1:  mov %r12d, %eax                     # killed in every possible state
+    xor %edx, %edx
+    mov $300, %ecx
+    div %ecx
+    test %edx, %edx
+    jnz 2f
+    call stop
+    call victim_start
+2:  call random
+    mov %rax, %rbx
+    and $15, %eax
+    cmp $9, %eax
+    jb .Lstep
+    cmp $11, %eax
+    jb .Lregister
+    cmp $12, %eax
+    jb .Lread
+    je .Lrun
+    cmp $15, %eax
+    jb .Lcode
+    shr $4, %ebx                        # an order that makes no sense, but none
+    and $15, %ebx                       # to go on: it might kill somebody
+    lea -DB_RUN(%rbx), %eax
+    cmp $DB_STEP-DB_RUN, %eax
+    jbe .Lnext
+    call argument
+    push %rax
+    call argument
+    push %rax
+    call argument
+    mov %rax, %r8
+    pop %r10
+    pop %rdx
+    mov %ebx, %edi
+    call debug_into
+    jmp .Lnext
+.Lrun:                                  # to an instruction that stops it
+    mov $DB_GETREGS, %edi
+    call debug
+    lea victim_end-victim(%r13), %rax
+    mov %rax, regs+DR_RIP(%rip)
+    mov $DB_SETREGS, %edi
+    call debug
+    mov $DB_RUN, %edi
+    call debug
+    mov $DB_WAIT, %edi
+    call debug
+    cmp $UD-128, %rax
+    jne .Lbroken
+    jmp .Lback
+.Lregister:
+    mov $DB_GETREGS, %edi
+    call debug
+    call random
+    xor %edx, %edx
+    mov $18, %ecx
+    div %rcx
+    mov %rdx, %rbx
+    call argument
+    lea regs(%rip), %rcx
+    mov %rax, (%rcx,%rbx,8)
+    mov $DB_SETREGS, %edi
+    call debug
+    jmp .Lnext
+.Lread:
+    call argument
+    mov %rax, %rdx
+    mov %rbx, %r8
+    shr $47, %r8
+    lea scratch(%rip), %r10
+    mov $DB_READ, %edi
+    call debug_into
+    jmp .Lnext
+.Lcode:                                 # new instructions
+    call random
+    mov %rax, scratch(%rip)
+    shr $4, %ebx
+    mov %ebx, %edx
+    and $127, %edx
+    add %r13, %rdx
+    shr $7, %ebx
+    mov %ebx, %r8d
+    and $7, %r8d
+    lea scratch(%rip), %r10
+    mov $DB_WRITE, %edi
+    call debug_into
+    jmp .Lnext
+.Lstep:
+    mov $DB_GETREGS, %edi
+    call debug
+    mov regs+DR_RIP(%rip), %rdx
+    lea scratch(%rip), %r10
+    mov $2, %r8d
+    mov $DB_READ, %edi
+    call debug_into
+    cmpw $0x050f, scratch(%rip)
+    jne 3f
+    shr $4, %ebx                        # only calls that do not wait
+    and $15, %ebx
+    lea quick(%rip), %rcx
+    movzbl (%rcx,%rbx), %eax
+    mov %rax, regs+DR_RAX(%rip)
+    mov $DB_SETREGS, %edi
+    call debug
+3:  mov $DB_STEP, %edi
+    call debug
+    test %rax, %rax
+    jnz .Lbroken
+    mov $DB_WAIT, %edi
+    call debug
+    test %rax, %rax
+    js 4f
+    cmp $1, %rax
+    je .Lnext
+.Lback:                                 # it failed: back to the start
+    mov $DB_GETREGS, %edi
+    call debug
+    mov %r13, regs+DR_RIP(%rip)
+    mov $DB_SETREGS, %edi
+    call debug
+    jmp .Lnext
+4:  call stop                           # it ended
+    call victim_start
+.Lnext:
+    dec %r12d
+    jnz 1b
+    call stop
+    xor %eax, %eax
+    jmp 5f
+.Lbroken:
+    mov $1, %eax
+5:  LEAVE
+    ret
+victim_start:                           # -> r13 address of "victim" in it, rax
+    STR %rdi, "/bin/sectest"
+    mov $CAP_READ|CAP_SPAWN, %r8d
+    call start_debug_with
+    test %rax, %rax
+    jnz 1f
+    lea _start(%rip), %rcx
+    lea victim(%rip), %r13
+    sub %rcx, %r13
+    add regs+DR_RIP(%rip), %r13
+    mov %r13, regs+DR_RIP(%rip)
+    mov $DB_SETREGS, %edi
+    call debug
+1:  ret
+victim:                                 # is changed while it runs
+    syscall
+    push %rax
+    pop %rcx
+    pushfq
+    popfq
+    mov %ss, %ecx                       # delays a trap by an instruction
+    mov %ecx, %ss
+    syscall
+    lea scratch(%rip), %rsi
+    mov $16, %ecx
+    rep lodsb
+    call 1f
+    jmp victim
+1:  mov %rsp, %rdi
+    ret
+    .skip 128, 0x90
+victim_end:
+    ud2
+
 .macro SAME want, bytes                 # scratch against a table
     lea scratch(%rip), %rsi
     lea \want(%rip), %rdi
@@ -750,6 +1138,15 @@ c_random:                               # 2^19 bits, half of them set (+-0.4%)
 
 .section .rodata
 ret_byte: .byte 0xc3
+call_byte: .byte 0x0f, 0x05
+quick:  .byte SYS_GETPID, SYS_TIME, SYS_UPTIME, SYS_GETUID, SYS_GETCWD, SYS_SYSINFO, SYS_STAT, SYS_RANDOM
+        .byte SYS_ALLOC, SYS_PROCLIST, SYS_WRITE, SYS_SEEK, SYS_CLOSE, SYS_READ, SYS_READDIR, SYS_DEBUG
+.balign 4
+no_files: .long -1, -1, -1
+.balign 16
+outside:                                # addresses no program has
+        .quad KTEXT, KDATA, USER_END, 1<<47, 1<<63, -1
+.set OUTSIDE, (. - outside) / 8
 .balign 16
 k_sha:  .byte 0x24,0x8d,0x6a,0x61,0xd2,0x06,0x38,0xb8,0xe5,0xc0,0x26,0x93,0x0c,0x3e,0x60,0x39
         .byte 0xa3,0x3c,0xe4,0x59,0x64,0xff,0x21,0x67,0xf6,0xec,0xed,0xd4,0x19,0xdb,0x06,0xc1
@@ -824,6 +1221,12 @@ table:                                  # name, routine, wanted status, conditio
     ENTRY "system files are read-only", v_etc, 0, IF_USER
     ENTRY "users cannot become root", v_root, 0, IF_USER
     ENTRY "administration needs the capability", v_admin, 0, IF_USER
+    GROUP "Debugger"
+    ENTRY "only children started for it can be debugged", d_child, 0
+    ENTRY "no program can be sent into the kernel", d_regs, 0
+    ENTRY "kernel memory cannot be read or written", d_memory, 0
+    ENTRY "set-uid programs gain nothing under a debugger", d_setuid, 0, IF_USER
+    ENTRY "20000 random orders do no harm", d_fuzz, 0
     GROUP "Cryptography"
     ENTRY "SHA-256 (FIPS 180-4 vector)", c_sha, 0
     ENTRY "HMAC-SHA256 (RFC 4231 vector)", c_hmac, 0

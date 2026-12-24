@@ -1433,37 +1433,6 @@ split_word:
     jmp add_arg
 6:  ret
 
-# glob_match(rdi pattern, rsi name) -> ZF when it matches
-glob_match:
-    xor %r8d, %r8d                      # position after the last star
-1:  mov (%rsi), %al
-    mov (%rdi), %cl
-    cmp $1, %cl
-    je 4f
-    test %al, %al
-    jz 5f
-    cmp $2, %cl
-    je 2f
-    cmp %al, %cl
-    jne 3f
-2:  inc %rdi
-    inc %rsi
-    jmp 1b
-3:  test %r8, %r8                       # retry with the star one longer
-    jz 6f
-    inc %r9
-    mov %r8, %rdi
-    mov %r9, %rsi
-    jmp 1b
-4:  inc %rdi
-    mov %rdi, %r8
-    mov %rsi, %r9
-    jmp 1b
-5:  test %cl, %cl
-    ret
-6:  or $1, %eax
-    ret
-
 # add_word(rdx word): add it to the current stage, expanding globs
 add_word:
     cmpl $0, tok_sub(%rip)

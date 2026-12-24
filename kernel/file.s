@@ -556,6 +556,7 @@ sys_table:                              # 24 bytes: handler, capability, name
     SC fw, CAP_ADMIN
     SC sniff, CAP_RAW
     SC shutdown
+    SC debug, CAP_SPAWN|CAP_WRITE       # who may write could write a program
 .globl sys_table_end, abi_nsys
 .set abi_nsys, NSYS
 sys_table_end:
@@ -586,6 +587,8 @@ FN syscall_dispatch
     mov TF_R10(%rbx), %rcx
     mov TF_R8(%rbx), %r8
     call *(%r12)
+    cmp $-EINTR, %rax
+    je 4f
 1:  mov %rax, TF_RAX(%rbx)
     CUR %rdx
     testl $TFL_TRACE, T_FLAGS(%rdx)
@@ -615,6 +618,11 @@ FN syscall_dispatch
     mov %rax, %rdx
     call file_write
     add $160+48, %rsp
+    jmp 2b
+4:  CUR %rdx                            # interrupted for a debugger: make the
+    testl $TK_KILL, T_KILLED(%rdx)      # same call again when it goes on
+    jnz 1b
+    subq $2, TF_RIP(%rbx)
     jmp 2b
 7:  mov $-ENOSYS, %rax
     mov %rax, TF_RAX(%rbx)

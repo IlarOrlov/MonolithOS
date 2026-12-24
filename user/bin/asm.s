@@ -1,6 +1,7 @@
 # asm - assembler for x86-64 programs in AT&T syntax: the part of GNU as that
 # integer code needs.
-#   asm [-l] [-o OUT] FILE.s    -l lists addresses and machine code
+#   asm [-l] [-s] [-o OUT] FILE.s    -l lists addresses and machine code,
+#                                    -s leaves out the names of labels
 #   asm -e                      print an example program
 #
 # The source is read in passes until no label moves any more.  Jumps start
@@ -70,6 +71,7 @@ BSS line_at, 8                          # listing: start of the line
 BSS line_sec, 8
 BSS line_off, 8
 BSS f_list, 8
+BSS f_strip, 8
 BSS listing, 8
 BSS inc_names, MAXINC*8
 BSS inc_bufs, MAXINC*8
@@ -116,6 +118,13 @@ FN main
     add $8, %rbx
     jmp 1b
 3:  mov (%rbx), %rdi
+    STR %rsi, "-s"
+    call streq
+    jne 31f
+    movb $1, f_strip(%rip)
+    add $8, %rbx
+    jmp 1b
+31: mov (%rbx), %rdi
     STR %rsi, "-o"
     call streq
     jne 4f
@@ -195,7 +204,7 @@ FN main
     pop %rbx
     ret
 .Lusage:
-    DIE "usage: asm [-l] [-o OUT] FILE.s\n       asm -e > hello.s    (an example to start from)\n"
+    DIE "usage: asm [-l] [-s] [-o OUT] FILE.s\n       asm -e > hello.s    (an example to start from)\n"
 
 get_mem:
     SYS ALLOC
@@ -2602,9 +2611,10 @@ write_elf:                              # rdi output name
     jb 2b
     mov %bp, ehdr+56(%rip)
 
+    call label_space
     mov filepos+16(%rip), %rdi          # build the file in memory
     add off+16(%rip), %rdi
-    add $64, %rdi
+    lea 64(%rdi,%rax), %rdi
     call get_mem
     mov %rax, %r12
     mov %rax, %rdi
@@ -2628,7 +2638,12 @@ write_elf:                              # rdi output name
 6:  inc %edx
     cmp $3, %edx
     jb 5b
-    mov %rbx, %rdi
+    cmpb $0, f_strip(%rip)
+    jne 7f
+    mov %r13, %rdi
+    call add_labels
+    mov %rdi, %r13
+7:  mov %rbx, %rdi
     mov %r12, %rsi
     mov %r13, %rdx
     sub %r12, %rdx
@@ -2650,9 +2665,154 @@ write_elf:                              # rdi output name
     mov $1, %edi
     SYS EXIT
 
+# next_label(rdx symbol) -> rdx the next one that is a label, rsi and ecx its
+# name; CF after the last one.  Names that start with .L stay local.
+next_label:
+    mov syms(%rip), %rcx
+    add $MAXSYM*S_SIZEOF, %rcx
+1:  add $S_SIZEOF, %rdx
+    cmp %rcx, %rdx
+    jae 2f
+    mov S_NAME(%rdx), %rsi
+    test %rsi, %rsi
+    jz 1b
+    cmpb $2, S_KIND(%rdx)
+    jne 1b
+    cmpw $0x4c2e, (%rsi)
+    je 1b
+    mov S_LEN(%rdx), %ecx
+    clc
+    ret
+2:  stc
+    ret
+
+# label_space() -> rax bytes that add_labels() needs at most
+label_space:
+    mov $8*64+SECTION_NAMES, %eax
+    mov syms(%rip), %rdx
+    sub $S_SIZEOF, %rdx
+1:  call next_label
+    jc 2f
+    lea 25(%rax,%rcx), %rax
+    jmp 1b
+2:  ret
+
+# add_labels(rdi end of the segments, r12 file) -> rdi its new end.  A table of
+# the labels, their names, and section headers to find it all by.
+add_labels:
+    push %rbx
+    push %rbp
+    push %r13
+    push %r14
+    add $7, %rdi
+    and $-8, %rdi
+    mov %rdi, %rbp                      # the first entry stays empty
+    add $24, %rdi
+    mov $SECTION_NAMES, %r13d           # position of the next name
+    mov syms(%rip), %rdx
+    sub $S_SIZEOF, %rdx
+1:  call next_label
+    jc 4f
+    mov %r13d, (%rdi)
+    lea 1(%r13,%rcx), %r13d
+    movb $0x10, 4(%rdi)                 # visible everywhere
+    mov S_VAL(%rdx), %rax
+    mov %rax, 8(%rdi)
+    lea base(%rip), %rsi                # which section?
+    lea off(%rip), %r8
+    mov $3, %ecx
+2:  cmp (%rsi,%rcx,8), %rax
+    jb 3f
+    cmpq $0, (%r8,%rcx,8)
+    jne 31f
+3:  dec %ecx
+    jnz 2b
+31: inc %ecx
+    mov %cx, 6(%rdi)
+    add $24, %rdi
+    jmp 1b
+4:  mov %rdi, %r14
+    lea section_names(%rip), %rsi
+    mov $SECTION_NAMES, %ecx
+    rep movsb
+    mov syms(%rip), %rdx
+    sub $S_SIZEOF, %rdx
+5:  call next_label
+    jc 6f
+    rep movsb
+    inc %rdi
+    jmp 5b
+6:  mov %rdi, %rbx                      # end of the names
+    add $7, %rdi
+    and $-8, %rdi
+    mov %rdi, %rax
+    sub %r12, %rax
+    mov %rax, 40(%r12)
+    movl $0x00070040, 58(%r12)          # seven headers, the last one of names
+    movw $6, 62(%r12)
+    xor %ecx, %ecx                      # the first one stays empty
+7:  add $64, %rdi
+    lea section_table(%rip), %rsi
+    movzbl (%rsi,%rcx,4), %eax
+    mov %eax, (%rdi)
+    movzbl 1(%rsi,%rcx,4), %eax
+    mov %eax, 4(%rdi)
+    movzbl 2(%rsi,%rcx,4), %eax
+    mov %eax, 8(%rdi)
+    movzbl 3(%rsi,%rcx,4), %eax
+    mov %eax, 48(%rdi)
+    cmp $4, %ecx
+    jae 9f
+    lea base(%rip), %rsi
+    mov (%rsi,%rcx,8), %rax
+    mov %rax, 16(%rdi)
+    lea off(%rip), %rsi
+    mov (%rsi,%rcx,8), %rdx
+    lea filepos(%rip), %rsi
+    mov (%rsi,%rcx,8), %rax
+    cmp $3, %ecx
+    jne 8f
+    mov filepos+16(%rip), %rax          # takes no room in the file
+    add off+16(%rip), %rax
+8:  mov %rax, 24(%rdi)
+    mov %rdx, 32(%rdi)
+    inc %ecx
+    jmp 7b
+9:  mov %r14, %rdx                      # .symtab, then .strtab
+    mov %rbp, %rax
+    movl $6, 40(%rdi)
+    movl $1, 44(%rdi)
+    movq $24, 56(%rdi)
+    cmp $4, %ecx
+    je 91f
+    movq $0, 40(%rdi)
+    movq $0, 56(%rdi)
+    mov %rbx, %rdx
+    mov %r14, %rax
+91: sub %rax, %rdx
+    sub %r12, %rax
+    mov %rax, 24(%rdi)
+    mov %rdx, 32(%rdi)
+    inc %ecx
+    cmp $6, %ecx
+    jb 7b
+    add $64, %rdi
+    pop %r14
+    pop %r13
+    pop %rbp
+    pop %rbx
+    ret
+
 # --- tables ------------------------------------------------------------------
 .section .rodata
 segflags: .byte 5, 4, 6                 # R+X, R, R+W
+
+section_names:
+    .asciz "", ".text", ".rodata", ".data", ".bss", ".symtab", ".strtab"
+.set SECTION_NAMES, . - section_names
+section_table:                          # name, type, flags, alignment
+    .byte 1, 1, 6, 16,   7, 1, 2, 16,   15, 1, 3, 16,   21, 8, 3, 16
+    .byte 26, 2, 0, 8,   34, 3, 0, 1
 
 escapes: .byte 'n', 10, 't', 9, 'r', 13, 'b', 8, 'f', 12, '\\', '\\', '"', '"', 39, 39, 0
 
@@ -2845,7 +3005,9 @@ builtins:                               # constants of the system interface
     DEF SYS_GETUID, SYS_PLEDGE, SYS_PROCLIST, SYS_SYSINFO, SYS_KLOG, SYS_POWER
     DEF SYS_PCIINFO, SYS_CHMOD, SYS_CHOWN, SYS_SEEK, SYS_SHIELD, SYS_UDP_OPEN
     DEF SYS_SENDTO, SYS_RECVFROM, SYS_CONNECT, SYS_LISTEN, SYS_ACCEPT, SYS_PING
-    DEF SYS_NETCFG, SYS_FW, SYS_SNIFF, SYS_SHUTDOWN
+    DEF SYS_NETCFG, SYS_FW, SYS_SNIFF, SYS_SHUTDOWN, SYS_DEBUG
+    DEF SP_BG, SP_TRACE, SP_QUIET, SP_DEBUG, DB_WAIT, DB_GETREGS, DB_SETREGS
+    DEF DB_READ, DB_WRITE, DB_RUN, DB_STEP, DB_BREAK
     DEF O_WRITE, O_CREATE, O_TRUNC, O_APPEND, O_PRIVATE
     DEF CAP_READ, CAP_WRITE, CAP_NET, CAP_SPAWN, CAP_ADMIN, CAP_RAW, CAP_ALL
     .byte 0
