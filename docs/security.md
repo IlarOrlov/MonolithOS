@@ -24,7 +24,7 @@ A process without the right for a system call gets an error, and the attempt is 
 
 `/bin` is part of the kernel image. Nobody can change it while the system runs, not even root, and there is no writable directory in which the shell looks for commands. The loader checks the image with SHA-256 before it starts.
 
-Files have an owner and rights for the owner and everybody else. In every directory, files can be removed only by their owner, the owner of the directory and root.
+Files have an owner and rights for the owner and everybody else. In every directory, files can be removed only by their owner, the owner of the directory and root. File names cannot contain control characters, which could fake output on a terminal.
 
 `fim` records hashes of files under a password, so an intruder cannot adjust the record without being noticed.
 

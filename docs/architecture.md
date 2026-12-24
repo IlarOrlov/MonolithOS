@@ -50,7 +50,7 @@ Writes reach the drive before the system call returns, and once a second the dri
 
 Every mount checks all metadata (`kernel/mount.s`): sizes, block numbers, blocks used twice, directory entries, and that each file has exactly one name. Damage is repaired, and files without a name go to `/lost+found`. The rest of the kernel can therefore rely on the metadata. A volume whose superblock is beyond repair is left as it is, and the system runs from a RAM disk. Only a volume whose first block is entirely zero is formatted, and only on a disk that has Monolith's own signature and partition type.
 
-The block layer has a write-through cache of 256 blocks and uses bus-master DMA, or programmed I/O if the controller has none. Neighbouring blocks go to the disk in one command.
+The block layer has a write-through cache of 256 blocks and uses bus-master DMA, or programmed I/O if the controller has none. Neighbouring blocks go to the disk in one command. Programs collect what they write to files and pipes, because every write costs a disk access.
 
 ## Network
 

@@ -106,6 +106,8 @@ FN main
 
 Library functions follow the System V convention: arguments in `%rdi %rsi %rdx %rcx %r8 %r9`, and `%rbx %rbp %r12`-`%r15` are preserved. They are in `user/lib` and `common`, each with a comment that gives its arguments and result.
 
+What `print`, `printf` and `out` write to a file or a pipe is collected, and written before the next system call that may wait or that others can notice. So make system calls with `SYS`, not with a bare `syscall`.
+
 `printf` knows `%s %c %d %u %x`, `%i` for an IPv4 address and `%%`, with `-`, `0` and a width. Numbers are 64 bits wide. It takes up to five values.
 
 A program that runs with root rights must be listed in `SUID` in the Makefile and has to check the real user itself. Add new programs to `user/bin/help.s`; a test compares the two.

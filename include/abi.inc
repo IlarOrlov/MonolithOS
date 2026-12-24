@@ -72,6 +72,7 @@
 .set EMFILE, 24
 .set ENOSPC, 28
 .set EPIPE, 32
+.set ENAMETOOLONG, 36
 .set ENOSYS, 38
 .set ENOTEMPTY, 39
 .set EADDRINUSE, 98

@@ -660,7 +660,7 @@ FN fs_lookup
 6:  pop %rbp
     pop %rbx
     ret
-7:  mov $-EINVAL, %rax
+7:  mov $-ENAMETOOLONG, %rax
     jmp 6b
 
 # split_path(rdi path) -> eax parent ino / -errno, rdx last component
@@ -696,11 +696,13 @@ split_path:
     pop %rax
     lea 1(%r12), %rdx
     cmp $59, %rcx
-    ja 4f
+    ja 5f
 3:  pop %r12
     pop %rbx
     ret
 4:  mov $-EINVAL, %rax
+    jmp 3b
+5:  mov $-ENAMETOOLONG, %rax
     jmp 3b
 
 # in_bin(rdi path): ZF set when the path is /bin or below it
@@ -711,6 +713,21 @@ in_bin:
     je 1f
     cmpb $'/', 4(%rdi)
 1:  ret
+
+# plain_name(rdx name): CF when it has control characters.  They could play
+# tricks on a terminal, and on programs that read names line by line.
+plain_name:
+    mov %rdx, %rcx
+1:  mov (%rcx), %al
+    inc %rcx
+    test %al, %al                       # clears CF
+    jz 3f
+    cmp $127, %al
+    je 2f
+    cmp $32, %al
+    jae 1b
+2:  stc
+3:  ret
 
 # fs_create(rdi path, esi type, edx mode) -> ino / -errno
 FN fs_create
@@ -723,6 +740,9 @@ FN fs_create
     js 9f
     mov %eax, %ebp                      # parent
     mov %rdx, %r14                      # name
+    call plain_name
+    mov $-EINVAL, %rax
+    jc 9f
     mov %ebp, %edi
     mov %r14, %rsi
     call dir_find
@@ -939,7 +959,7 @@ FN user_path
     mov $256, %edx
     call str_from_user
     test %rax, %rax
-    js 9f
+    js 81f
     jz 8f
     mov %rbx, %rdi                      # output cursor; empty = root
     lea path_raw(%rip), %rsi
@@ -1005,6 +1025,10 @@ FN user_path
     xor %eax, %eax
     jmp 9f
 8:  mov $-ENOENT, %rax
+    jmp 9f
+81: cmp $-E2BIG, %rax
+    jne 9f
+    mov $-ENAMETOOLONG, %rax
 9:  pop %r12
     pop %rbx
     ret
@@ -1030,6 +1054,10 @@ FN sys_unlink
 FN sys_mkdir
     PATH_ARG path_a
     lea path_a(%rip), %rdi
+    call strlen
+    cmp $CWD_MAX-1, %rax                # nobody could go there
+    ja 7f
+    lea path_a(%rip), %rdi
     call in_bin
     je 8f
     mov $T_DIR, %esi
@@ -1038,6 +1066,8 @@ FN sys_mkdir
     test %rax, %rax
     js 9f
     xor %eax, %eax
+    ret
+7:  mov $-ENAMETOOLONG, %rax
     ret
 8:  mov $-EACCES, %rax
 9:  ret
@@ -1048,7 +1078,7 @@ FN sys_chdir
     lea path_a(%rip), %rdi
     call strlen
     cmp $CWD_MAX-1, %rax
-    ja 7f
+    ja 6f
     lea path_a(%rip), %rdi
     call fs_lookup
     test %rax, %rax
@@ -1071,6 +1101,8 @@ FN sys_chdir
     mov $CWD_MAX, %edx
     call strlcpy
     xor %eax, %eax
+    jmp 9f
+6:  mov $-ENAMETOOLONG, %rax
     jmp 9f
 7:  mov $-EINVAL, %rax
     jmp 9f
@@ -1218,6 +1250,9 @@ FN sys_rename
     js 9f
     mov %eax, %r14d                     # new parent
     mov %rdx, %r15
+    call plain_name
+    mov $-EINVAL, %rax
+    jc 9f
     mov %r14d, %edi
     mov $2, %esi
     call fs_access

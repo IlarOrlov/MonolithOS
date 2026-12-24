@@ -15,8 +15,6 @@
 
 BSS tests, MAXTEST*TEST_SIZEOF
 BSS ntest, 8
-BSS path, 1024
-BSS status, 8
 BSS info, DE_SIZEOF
 
 FN main
@@ -81,19 +79,20 @@ FN main
     movq $0, (%r12)
     cmpq $0, (%rbp)
     jne 7f
-    movb $'.', path(%rip)
-    call search
+    STR %rdi, "."
+    lea visit(%rip), %rsi
+    call walk
     jmp 8f
-7:  mov (%rbp), %rsi
-    test %rsi, %rsi
+7:  mov (%rbp), %rdi
+    test %rdi, %rdi
     jz 8f
-    lea path(%rip), %rdi
-    mov $512, %edx
-    call strlcpy
-    call search
+    lea visit(%rip), %rsi
+    call walk
     add $8, %rbp
     jmp 7b
-8:  mov status(%rip), %eax
+8:  xor %eax, %eax
+    cmpq $0, walk_errors(%rip)
+    setne %al
     LEAVE
     ret
 .Lvalue:
@@ -120,69 +119,14 @@ options:
     .byte 0
 
     .section .text.main
-# search(): "path" and everything below it
-search:
-    lea path(%rip), %rdi
-    lea info(%rip), %rsi
-    SYS STAT
-    test %rax, %rax
-    js complain
-    lea path(%rip), %rdi
-    call basename
-    mov %rax, %rsi
-    lea info+DE_NAME(%rip), %rdi        # the name as it was given
-    mov $60, %edx
-    call strlcpy
-visit:                                  # record in "info"
-    push %rbx
-    push %rbp
-    push %r12
-    movzwl info+DE_TYPE(%rip), %ebp
+visit:
     call check
     jne 1f
-    lea path(%rip), %rdi
+    lea walk_path(%rip), %rdi
     call print
     mov $10, %edi
-    call putc
-1:  cmp $T_DIR, %ebp
-    jne 9f
-    lea path(%rip), %rdi
-    call strlen
-    mov %rax, %rbp                      # length of the path
-    xor %ebx, %ebx
-2:  lea path(%rip), %rdi                # next entry
-    movb $0, (%rdi,%rbp)
-    mov %rbx, %rsi
-    lea info(%rip), %rdx
-    SYS READDIR
-    test %rax, %rax
-    js 8f
-    jz 9f
-    mov %rax, %rbx
-    lea path(%rip), %rdi
-    mov %rbp, %rax
-    cmpb $'/', -1(%rdi,%rax)
-    je 3f
-    movb $'/', (%rdi,%rax)
-    inc %rax
-3:  add %rax, %rdi
-    lea info+DE_NAME(%rip), %rsi
-    mov $60, %edx
-    call strlcpy
-    call visit
-    jmp 2b
-8:  call complain
-9:  pop %r12
-    pop %rbp
-    pop %rbx
-    ret
-
-complain:                               # rax -errno for "path"
-    lea path(%rip), %rdi
-    mov %rax, %rsi
-    call perr
-    mov %eax, status(%rip)
-    ret
+    jmp putc
+1:  ret
 
 # check(): ZF when the record passes all tests
 check:
@@ -215,7 +159,7 @@ get_pattern:
     clc
     ret
 is_name:
-    lea info+DE_NAME(%rip), %rsi
+    lea walk_info+DE_NAME(%rip), %rsi
     jmp glob_match
 
 get_type:
@@ -228,7 +172,7 @@ get_type:
     stc
 1:  ret                                 # equal: CF is clear
 is_type:
-    cmp %di, info+DE_TYPE(%rip)
+    cmp %di, walk_info+DE_TYPE(%rip)
     ret
 
 get_user:
@@ -242,7 +186,7 @@ get_user:
 1:  clc
     ret
 is_user:
-    cmp %edi, info+DE_UID(%rip)
+    cmp %edi, walk_info+DE_UID(%rip)
     ret
 
 get_time:
@@ -252,7 +196,7 @@ get_time:
     mov info+DE_MTIME(%rip), %rax
     ret
 is_newer:
-    cmp %rdi, info+DE_MTIME(%rip)
+    cmp %rdi, walk_info+DE_MTIME(%rip)
     setbe %al
     test %al, %al
     ret
@@ -289,7 +233,7 @@ get_size:
 5:  stc
     ret
 is_size:
-    mov info+DE_SIZE(%rip), %rax
+    mov walk_info+DE_SIZE(%rip), %rax
     mov TEST_UNIT(%rbx), %rcx
     lea -1(%rax,%rcx), %rax
     xor %edx, %edx
@@ -331,7 +275,7 @@ get_perm:                               # octal
 3:  stc
 4:  ret
 is_perm:
-    movzwl info+DE_MODE(%rip), %eax
+    movzwl walk_info+DE_MODE(%rip), %eax
     and $0777, %eax
     cmpb $'-', TEST_HOW(%rbx)
     jne 1f

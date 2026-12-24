@@ -39,22 +39,89 @@ FN write_all
     pop %rbx
     ret
 
-# out(rsi buf, rdx len): stdout; a closed pipe ends the program
+# out(rsi buf, rdx len): stdout; a closed pipe ends the program.
+# What goes to a file or a pipe is collected, and written when the buffer is
+# full or before a system call that may wait or that others can notice.  So
+# many small pieces cost one write, and everything still happens in order.
+.set OUT_SIZE, 8192
+BSS out_buf, OUT_SIZE
+BSS out_len, 8
+BSS out_how, 8                          # 0 not known yet, 1 collect, 2 at once
 FN out
+    cmpl $1, out_fd(%rip)
+    jne write_out
+    cmpb $1, out_how(%rip)
+    jb 3f
+    ja write_out
+1:  mov out_len(%rip), %rcx
+    lea (%rcx,%rdx), %rax
+    cmp $OUT_SIZE, %rax
+    ja 2f
+    mov %rax, out_len(%rip)
+    lea out_buf(%rip), %rdi
+    add %rcx, %rdi
+    mov %rdx, %rcx
+    rep movsb
+    ret
+2:  call flush_out
+    cmp $OUT_SIZE, %rdx
+    jbe 1b
+    jmp write_out
+3:  push %rsi
+    push %rdx
+    mov $1, %edi
+    call isatty
+    inc %eax
+    mov %al, out_how(%rip)
+    pop %rdx
+    pop %rsi
+    jmp out
+
+# flush_out(): write what is collected; keeps all registers but rax, rcx, r11
+FN flush_out
+    cmpq $0, out_len(%rip)
+    jne 1f
+    ret
+1:  push %rdi
+    push %rsi
+    push %rdx
+    push %r8
+    push %r9
+    push %r10
+    lea out_buf(%rip), %rsi
+    mov out_len(%rip), %rdx
+    movq $0, out_len(%rip)
+    mov $1, %edi
+    call write_to
+    pop %r10
+    pop %r9
+    pop %r8
+    pop %rdx
+    pop %rsi
+    pop %rdi
+    ret
+
+FN write_out                            # rsi, rdx: at once
     mov out_fd(%rip), %edi
+    jmp write_to
+FN write_to                             # edi descriptor
+    push %rdi
     call write_all
+    pop %rdi
     test %rax, %rax
     js 1f
     ret
-1:  cmp $-EPIPE, %rax
+1:  push %rdi
+    cmp $-EPIPE, %rax
     je 2f
     cmp $-EBADF, %rax
     je 2f
     STR %rdi, "output"                  # a full disk must not go unnoticed
     mov %rax, %rsi
     call perr
-2:  mov $1, %edi
-    cmp %edi, out_fd(%rip)
+2:  pop %rcx
+    mov $1, %edi
+    cmp %edi, %ecx
     jne 3f                              # not our own output: go on
     SYS EXIT
 3:  ret
@@ -150,6 +217,7 @@ errtab:
     ERR EINVAL, "invalid argument"
     ERR EMFILE, "too many open files"
     ERR ENOSPC, "no space left"
+    ERR ENAMETOOLONG, "name is too long"
     ERR EPIPE, "broken pipe"
     ERR ENOSYS, "not implemented"
     ERR ENOTEMPTY, "directory not empty"

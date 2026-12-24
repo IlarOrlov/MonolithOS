@@ -29,8 +29,57 @@ def test_file_tools():
              "1\n1"),
         ])
         name = "n" * 59
-        v.check([(f"echo long > {name}; cat {name}; rm {name}", "long"),
-                 (f"echo x > {name * 2}", re.compile("name|long|invalid"))])
+        v.check([(f"echo long > {name}; cat {name}; rm {name}", "long"), (f"echo x > {name * 2}", f"{name * 2}: name is too long"),
+                 (f"cat {'x/' * 130}", re.compile("name is too long"))])
+
+
+def test_deep_directories():
+    """No tree is too deep to be searched, watched and deleted."""
+    with machine(net=False) as v:
+        v.cmd("n=" + "n" * 55)
+        v.check([
+            ("mkdir a; cd a; for i in $(seq 100); mkdir a && cd a; echo $i > f; end; cd; find a -name f | wc -l; rm -r a; ls", "100"),
+            # moving makes paths that are longer than any path may be
+            ("mkdir t; for i in $(seq 6); mkdir -p x/$n/$n/$n; echo $i > x/$n/$n/$n/f; mv t x/$n/$n/$n; mv x t; end", ""),
+            ("find t | wc -l; echo $?", re.compile("name is too long\n(8|9)\n0$")), ("rm -r t; echo $?; ls", "0"),
+            ("mkdir -p k/s/t/u k/.rm1/v/w; echo 1 > k/.rm0; echo 2 > k/s/t/u/z; echo 3 > other; rm -r k; ls", "other"),
+            ("mkdir -p k/s; echo 1 > k/s/f; rm k; rm -r nothere k other; echo $?; ls", "k: directory not empty\nnothere: no such file or directory\n1"),
+            ("mkdir -p k/s/t; cd k; rm -r s; pwd; ls; cd; rm -r k", "/home/alice/k"),
+        ])
+
+
+NAMES = """.text
+_start: lea name(%rip), %rdi
+    mov $O_WRITE|O_CREATE, %esi
+    mov $SYS_OPEN, %eax
+    syscall
+    mov %eax, %edi
+    mov $SYS_CLOSE, %eax
+    syscall
+    lea good(%rip), %rdi
+    lea name(%rip), %rsi
+    mov $SYS_RENAME, %eax
+    syscall
+    neg %eax
+    mov %eax, %edi
+    mov $SYS_EXIT, %eax
+    syscall
+.rodata
+name: .asciz "d/x@y"
+good: .asciz "good"
+"""
+
+
+def test_file_names():
+    """Names cannot contain what would confuse a terminal or a list."""
+    with machine(net=False) as v:
+        v.cmd("mkdir d; echo x > good")
+        for i, bad in enumerate(["\\n", "\\033[31m", "\\177", "\\r"]):
+            v.put("n.s", NAMES.replace("@", bad))
+            v.check([("asm n.s; ./n; echo $?", "22")])
+        v.check([("ls d; cat good", "x")])
+        v.put("n.s", NAMES.replace("@", "\\303\\244 "))
+        v.check([("asm n.s; ./n; echo $?; ls d | wc -c", "0\n6")])
 
 
 def test_ownership():

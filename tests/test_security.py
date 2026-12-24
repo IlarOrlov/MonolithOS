@@ -275,6 +275,15 @@ def test_integrity_monitor():
             assert line in out, out
         v.check([("echo $?; grep -v /d/a .fim > .new; cat .new > .fim", "1")])
         assert "wrong password, or the record was changed" in v.answer("fim check", "monitor pw")
+        # however deep it is; and what cannot be read does not go unnoticed
+        v.cmd("mkdir t; cd t; for i in $(seq 60); mkdir a && cd a; echo $i > f; end; cd")
+        assert "60 files recorded" in v.answer("fim init t", "monitor pw", "monitor pw")
+        v.cmd("cd t; for i in $(seq 50); cd a; end; echo evil > f; cd")
+        assert "59 unchanged, 1 changed, 0 missing, 0 new" in v.answer("fim check", "monitor pw")
+        v.cmd("mkdir t/closed; chmod 000 t/closed")
+        assert "not be read and are not watched (1)" in v.answer("fim init t", "monitor pw", "monitor pw")
+        assert "t/closed: permission denied" in v.log
+        v.check([("echo $?", "1")])
 
 
 HOARD = """

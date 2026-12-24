@@ -2,6 +2,13 @@
 .include "user.inc"
 BSS f_rec, 8
 BSS failed, 8
+BSS home, 256
+BSS entry, DE_SIZEOF
+BSS inner, DE_SIZEOF
+BSS below, 512
+BSS spare, 32
+BSS nspare, 8
+BSS shown, 512
 FN main
     push %rbx
     lea 8(%rsi), %rbx
@@ -17,65 +24,130 @@ FN main
     je 9f
 1:  mov (%rbx), %rdi
     test %rdi, %rdi
-    jz 2f
-    xor %esi, %esi
-    call remove
-    add $8, %rbx
+    jz 4f
+    SYS UNLINK
+    cmp $-ENOTEMPTY, %rax
+    jne 2f
+    cmpb $0, f_rec(%rip)
+    je 2f
+    mov (%rbx), %rdi
+    call empty
+    test %rax, %rax
+    js 3f
+    mov (%rbx), %rdi
+    SYS UNLINK
+2:  test %rax, %rax
+    jns 3f
+    mov (%rbx), %rdi
+    mov %rax, %rsi
+    call perr
+    movl $1, failed(%rip)
+3:  add $8, %rbx
     jmp 1b
-2:  mov failed(%rip), %eax
+4:  mov failed(%rip), %eax
     pop %rbx
     ret
 9:  DIE "usage: rm [-r] PATH...\n"
 
-# remove(rdi path, esi depth) -> rax 0 / -errno
-remove:
+# empty(rdi directory) -> rax 0, or negative after a message.  What is further
+# down is first moved up into this directory, so it does not matter how deep the
+# tree is and how long its paths are.
+empty:
     push %rbx
+    push %rbp
     push %r12
     push %r13
     push %r14
-    sub $512+DE_SIZEOF, %rsp
     mov %rdi, %rbx
-    mov %esi, %r13d
-    SYS UNLINK
-    cmp $-ENOTEMPTY, %rax
-    jne 5f
-    cmpb $0, f_rec(%rip)
-    je 5f
-    mov $-EINVAL, %rax
-    cmp $32, %r13d
-    ja 5f
-    xor %r12d, %r12d                    # slots do not move on deletion
-1:  mov %rbx, %rdi
+    lea home(%rip), %rdi
+    mov $256, %esi
+    SYS GETCWD
+    mov %rbx, %rdi
+    SYS CHDIR
+    STR %rbp, "."
+    test %rax, %rax
+    js 8f
+1:  xor %r12d, %r12d                    # from the first entry
+    xor %r14d, %r14d                    # nothing new in here
+2:  STR %rbp, "."
+    mov %rbp, %rdi
     mov %r12, %rsi
-    lea 512(%rsp), %rdx
+    lea entry(%rip), %rdx
     SYS READDIR
     test %rax, %rax
-    js 5f
-    jz 2f
+    js 8f
+    jz 6f
     mov %rax, %r12
-    mov %rsp, %rdi
+    lea entry+DE_NAME(%rip), %rbp
+    mov %rbp, %rdi
+    SYS UNLINK
+    test %rax, %rax
+    jns 2b
+    cmp $-ENOTEMPTY, %rax
+    jne 8f
+3:  xor %r13d, %r13d
+4:  lea entry+DE_NAME(%rip), %rbp
+    mov %rbp, %rdi
+    mov %r13, %rsi
+    lea inner(%rip), %rdx
+    SYS READDIR
+    test %rax, %rax
+    js 8f
+    jz 5f
+    mov %rax, %r13
+    lea below(%rip), %rdi
+    mov %rbp, %rsi
+    lea inner+DE_NAME(%rip), %rdx
+    call path_join
+    mov %rax, %rbp
+    mov %rbp, %rdi
+    SYS UNLINK
+    test %rax, %rax
+    jns 4b
+    cmp $-ENOTEMPTY, %rax
+    jne 8f
+    mov $1, %r14d
+41: lea spare(%rip), %rdi               # what has this name already goes, too
+    mov $32, %esi
+    STR %rdx, ".rm%u"
+    mov nspare(%rip), %rcx
+    incq nspare(%rip)
+    call sprintf
+    mov %rbp, %rdi
+    lea spare(%rip), %rsi
+    SYS RENAME
+    test %rax, %rax
+    jns 4b
+    cmp $-ENOTEMPTY, %rax
+    je 41b
+    jmp 8f
+5:  mov %rbp, %rdi
+    SYS UNLINK
+    test %rax, %rax
+    jns 2b
+    cmp $-ENOTEMPTY, %rax               # somebody is still writing there
+    je 3b
+    jmp 8f
+6:  test %r14d, %r14d
+    jnz 1b
+    xor %ebx, %ebx
+    jmp 9f
+8:  mov %rax, %r12                      # rbp in rbx could not be deleted
+    movl $1, failed(%rip)
+    lea shown(%rip), %rdi
     mov %rbx, %rsi
-    lea 512+DE_NAME(%rsp), %rdx
+    mov %rbp, %rdx
     call path_join
     mov %rax, %rdi
-    lea 1(%r13), %esi
-    call remove
-    test %rax, %rax
-    jns 1b
-    jmp 6f                              # already reported
-2:  mov %rbx, %rdi
-    SYS UNLINK
-5:  test %rax, %rax
-    jns 6f
-    push %rax
-    mov %rbx, %rdi
-    mov %rax, %rsi
+    mov %r12, %rsi
     call perr
-    movl $1, failed(%rip)
-    pop %rax
-6:  add $512+DE_SIZEOF, %rsp
+    mov $-1, %rbx
+9:  lea home(%rip), %rdi
+    SYS CHDIR
+    mov %rbx, %rax
     pop %r14
     pop %r13
     pop %r12
+    pop %rbp
     pop %rbx
     ret

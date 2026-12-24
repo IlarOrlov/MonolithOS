@@ -1618,7 +1618,10 @@ exec_line:
     cmp $TK_WITH, %eax
     jne 4f
     call cur_stage
-    movq $1, STG_ERR(%rax)              # not a name: with the output
+    cmpq $1, STG_OUT(%rax)              # not a name: 1 with the output, 2 where
+    mov $1, %ecx                        # that went before a > that follows
+    adc $0, %ecx
+    mov %rcx, STG_ERR(%rax)
     jmp .Lex_tok
 2:  call next_token                     # redirection target
     cmp $TK_WORD, %eax
@@ -2033,7 +2036,11 @@ open_files:
     push %rbp
     mov %rdi, %rbp
     movl $2, 8(%rbp)
-    movq $-1, 12(%rbp)
+    cmpq $2, STG_ERR(%rbx)              # 2>&1 before any >
+    jne 0f
+    mov 4(%rbp), %eax
+    mov %eax, 8(%rbp)
+0:  movq $-1, 12(%rbp)
     movl $-1, 20(%rbp)
     mov STG_IN(%rbx), %rdi
     test %rdi, %rdi
@@ -2057,11 +2064,13 @@ open_files:
     mov %eax, 4(%rbp)
     mov %eax, 16(%rbp)
 3:  mov STG_ERR(%rbx), %rdi
-    test %rdi, %rdi
-    jz 4f
+    cmp $1, %rdi                        # 2>&1
+    jb 4f
+    ja 31f
     mov 4(%rbp), %eax
     mov %eax, 8(%rbp)
-    cmp $1, %rdi                        # 2>&1
+    jmp 4f
+31: cmp $2, %rdi
     je 4f
     mov $O_WRITE|O_CREATE|O_TRUNC, %esi
     SYS OPEN

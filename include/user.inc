@@ -3,9 +3,21 @@
 .include "macros.inc"
 .include "abi.inc"
 
+# SYS NAME: a system call.  Collected output is written first (see out), unless
+# the call only asks for something.
+.irp name, GETPID, GETUID, TIME, UPTIME, ALLOC, RANDOM, READDIR, STAT, GETCWD, PROCLIST, SYSINFO, PCIINFO
+.set ASKS_\name, 1
+.endr
 .macro SYS nr
+    .ifndef ASKS_\nr
+    call flush_out
+    .endif
     mov $SYS_\nr, %eax
+    .ifdef ON_HOST                      # see tests/host
+    call host_sys
+    .else
     syscall
+    .endif
 .endm
 .macro BSS sym, bytes
     .section .bss.\sym,"aw",@nobits

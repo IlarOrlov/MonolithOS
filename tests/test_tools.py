@@ -37,6 +37,23 @@ def test_text_tools():
         ])
 
 
+def test_collected_output():
+    """Output to files and pipes is written in few pieces, but still in order."""
+    with machine(net=False) as v:
+        v.check([
+            ("seq 20000 > a; grep -v 7 a > b; sort -r -n b | tail -n 1; wc a", "1\n   20000   20000  108894 a"),
+            ("sh -c 'echo 1; ls /nosuch; echo 2; nosuch; echo 3 | cat; echo 4; seq 5 6' > o 2>&1; cat o",
+             "1\n/nosuch: no such file or directory\n2\nsh: nosuch: command not found\n3\n4\n5\n6"),
+            ("find a nothere b 2>&1 | cat", "a\nnothere: no such file or directory\nb"), ("seq 100000 | head -n 1; echo $?", "1\n0"),
+            ("seq 3000 | tail -n 1", "3000"), ("trace seq 500 2>&1 > o | grep -c write", "1"),
+        ], 5)
+        v.send("sh -c 'echo first; sleep 3; echo second' | cat\n")     # before it waits, not at the end
+        started = time.time()
+        v.expect("\nfirst")
+        assert time.time() - started < 2
+        v.expect("\nsecond")
+
+
 def test_find_and_compare():
     """find, diff, tee, touch."""
     with machine(net=False) as v:
@@ -309,12 +326,19 @@ def test_editor():
 
 
 def test_pager_and_help():
-    """help covers every program; more pages and searches."""
+    """help covers every program and system call; more pages and searches."""
     with machine(net=False) as v:
         programs = v.cmd("ls /bin | cat").split()
         assert len(programs) >= 60, programs
         missing = [p for p in programs if p not in ("init", "login") and "nothing about" in v.cmd(f"help {p}")]
         assert not missing, missing
+        with open(os.path.join(ROOT, "include", "abi.inc")) as f:
+            numbers = {name.lower(): number for name, number in re.findall(r"^\.set SYS_(\w+), +(\d+)$", f.read(), re.M)}
+        with open(os.path.join(ROOT, "docs", "programming.md")) as f:
+            table = f.read()
+        shown = v.cmd("help syscalls")
+        missing = [n for n, i in numbers.items() if not re.search(rf"\b{i} {n}\(", shown) or f"\n| {i} | `{n}(" not in table]
+        assert len(numbers) > 40 and not missing, missing
         v.check([("help nosuchword", "help: nothing about nosuchword"), ("help password | grep -c vault", re.compile("^[1-9]"))])
         screen = v.screen = Screen()
         v.send("seq 100 | more\n")

@@ -12,6 +12,7 @@ _start:
     call main
     mov %eax, %edi
 exit:
+    call flush_out
     mov $60, %eax
     syscall
 

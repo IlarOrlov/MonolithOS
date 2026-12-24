@@ -17,7 +17,7 @@ BSS db, 8                               # text under construction, or read
 BSS dblen, 8
 BSS paths, MAXFILES*8                   # recorded files
 BSS npaths, 8
-BSS visit, 8                            # what walk() does with a file
+BSS visit, 8                            # what to do with a file
 BSS line, 1024
 BSS abs, 512
 BSS info, DE_SIZEOF
@@ -137,8 +137,7 @@ init:
     lea abs(%rip), %rcx
     call append
     lea abs(%rip), %rdi
-    xor %esi, %esi
-    call walk
+    call files
     add $8, %rbx
     jmp 1b
 2:  cmpq $0, npaths(%rip)
@@ -204,6 +203,7 @@ init:
     lea dbpath(%rip), %rdx
     PRINTF "%u files recorded in %s\n"
     xor %eax, %eax
+    call trouble
     LEAVE
     ret
 5:  lea dbpath(%rip), %rdi
@@ -304,8 +304,7 @@ check:
     cmpb $'D', (%r14)
     jne 5f
     lea 2(%r14), %rdi
-    xor %esi, %esi
-    call walk
+    call files
 5:  mov %r14, %rdi
     call strlen
     lea 1(%r14,%rax), %r14
@@ -320,6 +319,7 @@ check:
     or n_new(%rip), %rax
     setnz %al
     movzbl %al, %eax
+    call trouble
     LEAVE
     ret
 7:  DIE "fim: wrong password, or the record was changed\n"
@@ -362,50 +362,28 @@ append:                                 # rdx format, rcx value: add to the text
     ret
 1:  DIE "fim: too many files\n"
 
-# walk(rdi path, esi depth): call *visit(rdi path) for every file below it
-walk:
-    push %rbx
-    push %r12
-    push %r13
-    sub $512+DE_SIZEOF, %rsp
-    mov %rdi, %rbx
-    mov %esi, %r13d
-    call is_dir
-    je 1f
-    mov %rbx, %rdi                      # the record itself changes
+files:                                  # rdi path: call *visit(rdi) for each file
+    lea 1f(%rip), %rsi
+    jmp walk
+1:  cmpw $T_DIR, walk_info+DE_TYPE(%rip)
+    je 2f
+    lea walk_path(%rip), %rdi           # the record itself changes
     lea dbpath(%rip), %rsi
     call streq
-    je 9f
-    mov %rbx, %rdi
-    call *visit(%rip)
-    jmp 9f
-1:  cmp $32, %r13d
-    ja 9f
-    xor %r12d, %r12d
-2:  mov %rbx, %rdi
-    mov %r12, %rsi
-    lea 512(%rsp), %rdx
-    SYS READDIR
-    test %rax, %rax
-    js 8f
-    jz 9f
-    mov %rax, %r12
-    mov %rsp, %rdi
-    mov %rbx, %rsi
-    lea 512+DE_NAME(%rsp), %rdx
-    call path_join
-    mov %rax, %rdi
-    lea 1(%r13), %esi
-    call walk
-    jmp 2b
-8:  mov %rbx, %rdi
-    mov %rax, %rsi
-    call perr
-9:  add $512+DE_SIZEOF, %rsp
-    pop %r13
-    pop %r12
-    pop %rbx
-    ret
+    je 2f
+    lea walk_path(%rip), %rdi
+    jmp *visit(%rip)
+2:  ret
+
+# trouble(rax exit status) -> rax: a walk that saw only a part is no success
+trouble:
+    mov walk_errors(%rip), %rsi
+    test %rsi, %rsi
+    jz 1f
+    STR %rdi, "fim: some places could not be read and are not watched (%u)\n"
+    call eprintf
+    mov $1, %eax
+1:  ret
 
 # describe(rdi path) -> line "F hash mode uid size path"; rax 0 / -errno
 describe:
