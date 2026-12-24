@@ -83,3 +83,7 @@ user/lib/   library for programs
 user/bin/   programs, one file each
 tests/      test suite
 ```
+
+## License
+
+[MIT](LICENSE)
