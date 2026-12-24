@@ -1,0 +1,171 @@
+"""Isolation, accounts, cryptography."""
+import hashlib
+import hmac
+import re
+import struct
+
+from vm import PROMPT, VM, machine
+
+
+def attack(cpu, user):
+    """sectest attacks the kernel from user mode; every attempt has to fail."""
+    with machine(user, cpu=cpu) as v:
+        out = v.cmd("sectest", 40)
+        assert re.search(r"\n4\d passed, 0 failed, \d skipped|\n39 passed, 0 failed, 5 skipped", out), out
+        v.check([("sectest | grep -c ' 0 failed'", "1"), ("ps | grep -c sectest", "0"), ("echo alive", "alive")], 40)
+
+
+def test_attacks_as_user():
+    """All protections available."""
+    attack("max", "alice")
+
+
+def test_attacks_as_root():
+    """Even root cannot get into the kernel."""
+    attack("max", "root")
+
+
+def test_attacks_old_cpu():
+    """Without SMEP, SMAP and UMIP."""
+    attack("qemu64", "alice")
+
+
+def test_page_tables():
+    """No page is writable and executable, and programs reach nothing of the kernel."""
+    with machine() as v:
+        v.cmd("echo 'while true; end' > spin; sh spin &")
+        seen = set()
+        for _ in range(20):
+            pages = []
+            for line in v.monitor("human-monitor-command", **{"command-line": "info tlb"}).splitlines():
+                address, _, flags = line.split()    # flags: X no execute, G global, ..., U user, W writable
+                pages.append((int(address.rstrip(":"), 16), "X" not in flags, "U" in flags, "W" in flags))
+            assert len(pages) > 1000, len(pages)
+            for address, execute, user, write in pages:
+                assert not (execute and write), f"{address:x} is writable and executable"
+                assert user == (address < 1 << 47), f"{address:x} user={user}"
+                seen.add((user, execute, write))
+        # both the kernel and a program have code, constants and data
+        assert seen == {(u, *kind) for u in (True, False) for kind in ((True, False), (False, False), (False, True))}, seen
+
+
+def test_sandbox():
+    """Capabilities that were given up never come back."""
+    with machine() as v:
+        v.cmd("echo data > e; sleep 1")
+        v.check([
+            ("sandbox -c none cat e", "e: operation not permitted"), ("sandbox -c none echo ok", "ok"),
+            ("sandbox -c read cp e f", "f: operation not permitted"), ("sandbox -c read,write cp e f; cat f", "data"),
+            ('sandbox -c spawn,read sh -c "cat e; rm e; sandbox -c write,spawn rm e"',
+             re.compile(r"^data\ne: operation not permitted\n.*not permitted")),
+            ("cat e", "data"), ("sandbox -c read ping -c 1 10.0.2.2", re.compile("not permitted")),
+            ("sandbox su", "su: not available inside a sandbox"), ("sandbox -c bogus ls", re.compile("^sandbox: capabilities are ")),
+        ])
+
+
+def test_accounts():
+    """Adding, changing and removing users; the audit log saw it all."""
+    with machine("root", net=False) as v:
+        new = ("bobpassword", "bobpassword")
+        assert v.answer("user add bob", *new) == "Account bob created with uid 1001."
+        v.check([("user add bob", "user: that name exists already"), ("user add Bad:Name", re.compile("^user: names are 1 to 16")),
+                 ("user list", "root:0:/root\nalice:1000:/home/alice\nbob:1001:/home/bob"),
+                 ("ls -l /home | grep -c 'drwx---'", "2"), ("chown nobody2 /etc/passwd", "chown: unknown user nobody2")])
+        v.send("exit\n")
+        v.login("bob", "bobpassword")
+        v.check([(c, "user: only root may do that (try su)") for c in ("user add eve", "user del alice", "user passwd alice")])
+        assert v.answer("user passwd", "not my password") == "user: wrong password"
+        assert v.answer("user passwd", "bobpassword", "another-pass", "another-pass") == "Password changed."
+        assert v.answer("su", "wrong password") == "su: authentication failed"
+        v.answer("su", "rootpassword")
+        v.check([("id", "root (uid 0)"), ("exit", ""), ("id", "bob (uid 1001)")])
+        v.send("exit\n")
+        v.expect("login: ")
+        v.send("bob\n")
+        v.expect("assword: ")
+        v.send("bobpassword\n")
+        v.expect("Login incorrect")
+        v.login("bob", "another-pass")
+        v.send("exit\n")
+        v.login()
+        v.check([("user del bob", "Account removed; files in /home/bob were kept."), ("user list | wc -l", "2"),
+                 ("audit | grep -c 'bob logged in'", "2"), ("audit | grep -c 'login: failed for bob'", "1"),
+                 ("audit | grep 'su: ' | wc -l", re.compile("^[1-9]")), ("grep -c rootpassword /etc/shadow", "0")])
+        v.send("exit\n")
+        v.expect("login: ")
+        v.send("bob\n")
+        v.expect("assword: ")
+        v.send("another-pass\n")
+        v.expect("Login incorrect")
+
+
+def test_vault():
+    """Sealed files open with the right password only, here and in Python."""
+    with machine(net=False) as v:
+        v.cmd("cp /bin/sh big; echo top secret > note")
+        assert "sealed note.vault" in v.answer("vault seal -w note", "correct horse", "correct horse")
+        sealed = bytes(int(x, 16) for line in v.cmd("ls; hexdump note.vault").split("\n") if re.match("[0-9a-f]{8}  ", line)
+                       for x in line[10:58].split())
+        rounds, salt, nonce, tag, data = struct.unpack("<I", sealed[8:12])[0], sealed[16:32], sealed[32:44], sealed[48:80], sealed[80:]
+        assert sealed[:8] == b"MVAULT1\n" and rounds >= 100000
+        keys = hashlib.pbkdf2_hmac("sha256", b"correct horse", salt, rounds, 64)
+        assert hmac.compare_digest(hmac.new(keys[32:], sealed[:48] + data, hashlib.sha256).digest(), tag)
+        assert chacha20(keys[:32], nonce, data) == b"top secret\n"
+        assert v.answer("vault show note.vault", "correct horse") == "top secret"
+        assert v.answer("vault open note.vault", "wrong horse") == "vault: wrong password, or the file was changed"
+        v.check([("ls", "big         note.vault")])
+        assert v.answer("vault open note.vault", "correct horse") == "opened note"
+        v.check([("cat note", "top secret"), ("vault open note.vault", "vault: note exists already")])
+        digest = v.cmd("sha256 big")
+        v.answer("vault seal big", "longer password", "longer password")
+        v.check([("wipe big; ls", "big.vault   note        note.vault")])
+        v.answer("vault open big.vault", "longer password")
+        assert v.cmd("sha256 big") == digest
+        v.cmd("head -c 5000 big.vault > cut; echo x >> big.vault")
+        for name in ("cut", "big.vault"):
+            assert "wrong password, or the file was changed" in v.answer(f"vault show {name}", "longer password")
+        assert "at least 8" in v.answer("vault seal note x", "short")
+        assert "do not match" in v.answer("vault seal note x", "longer password", "other password")
+
+
+def chacha20(key, nonce, data):
+    def block(counter):
+        state = list(struct.unpack("<4I", b"expand 32-byte k") + struct.unpack("<8I", key) + (counter,) + struct.unpack("<3I", nonce))
+        x = state[:]
+        for i in range(80):
+            a, b, c, d = ((0, 4, 8, 12), (1, 5, 9, 13), (2, 6, 10, 14), (3, 7, 11, 15),
+                          (0, 5, 10, 15), (1, 6, 11, 12), (2, 7, 8, 13), (3, 4, 9, 14))[i % 8]
+            for p, q, r, n in ((a, b, d, 16), (c, d, b, 12), (a, b, d, 8), (c, d, b, 7)):
+                x[p] = x[p] + x[q] & 0xffffffff
+                x[r] = (x[r] ^ x[p]) << n & 0xffffffff | (x[r] ^ x[p]) >> 32 - n
+        return struct.pack("<16I", *(p + q & 0xffffffff for p, q in zip(x, state)))
+    return bytes(b ^ block(i // 64)[i % 64] for i, b in enumerate(data))
+
+
+def test_integrity_monitor():
+    """fim notices every kind of change, and changes to its own record."""
+    with machine(net=False) as v:
+        v.cmd("mkdir -p d/sub; echo one > d/a; echo two > d/sub/b; echo three > d/c; cp /bin/echo d/prog")
+        assert "4 files recorded" in v.answer("fim init d", "monitor pw", "monitor pw")
+        assert v.answer("fim check", "monitor pw") == "4 unchanged, 0 changed, 0 missing, 0 new"
+        v.check([("echo $?; echo x >> d/a; chmod 600 d/c; rm d/sub/b; echo new > d/sub/n", "0")])
+        out = v.answer("fim check", "monitor pw")
+        for line in ("missing  /home/alice/d/sub/b", "changed  /home/alice/d/a: content size", "changed  /home/alice/d/c: permissions",
+                     "new      /home/alice/d/sub/n", "1 unchanged, 2 changed, 1 missing, 1 new"):
+            assert line in out, out
+        v.check([("echo $?; grep -v /d/a .fim > .new; cat .new > .fim", "1")])
+        assert "wrong password, or the record was changed" in v.answer("fim check", "monitor pw")
+
+
+def test_resources():
+    """One user cannot use up the machine."""
+    with machine(net=False, mem="64M") as v:
+        v.put("m.s", ".text\n_start: mov $SYS_ALLOC, %eax\n    mov $1048576, %edi\n    syscall\n    test %rax, %rax\n    js 1f\n"
+                     "    movb $1, (%rax)\n    jmp _start\n1:  neg %eax\n    mov %eax, %edi\n    mov $SYS_EXIT, %eax\n    syscall")
+        v.put("bomb", "for i in $(seq 100); sleep 3 & end")
+        before = v.cmd("asm m.s; mono | grep memory")
+        v.check([("./m; echo $?", "12"), ("./m & ./m & ./m & sleep 2; echo ok", re.compile("(?m)^ok$"))])
+        used = [int(re.search(r"(\d+) KiB", text).group(1)) for text in (before, v.cmd("mono | grep memory"))]
+        assert abs(used[1] - used[0]) < 300, used
+        v.check([("sh bomb > /dev/null 2> err; tail -n 1 err", re.compile("too many processes|out of memory")),
+                 ("sleep 4; ps | grep -c sleep", re.compile("^[0-3]$")), ("echo alive", "alive")], 20)
