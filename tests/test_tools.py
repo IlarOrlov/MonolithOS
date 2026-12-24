@@ -45,8 +45,11 @@ def test_collected_output():
             ("sh -c 'echo 1; ls /nosuch; echo 2; nosuch; echo 3 | cat; echo 4; seq 5 6' > o 2>&1; cat o",
              "1\n/nosuch: no such file or directory\n2\nsh: nosuch: command not found\n3\n4\n5\n6"),
             ("find a nothere b 2>&1 | cat", "a\nnothere: no such file or directory\nb"), ("seq 100000 | head -n 1; echo $?", "1\n0"),
-            ("seq 3000 | tail -n 1", "3000"), ("trace seq 500 2>&1 > o | grep -c write", "1"),
+            ("seq 3000 | tail -n 1", "3000"), ("trace seq 500 2>&1 > o | grep -c write", "1"), ("seq 200 > a; grep 7 a > b", ""),
         ], 5)
+        for command in ("help", "help -l", "help shell", "elf /bin/sh", "dis /bin/pwd", "hexdump /bin/pwd", "strings /bin/pwd", "entropy /bin/sh", "seq 300",
+                        "sha256 /bin/sh /bin/ls", "lspci", "find /etc", "cat a", "sort b", "grep 77 a", "head -n 40 a", "tail a", "wc a b", "asm -e", "diff a a"):
+            v.check([(f"{command} | cat", v.cmd(command).strip("\n"))])     # the same as on the screen
         v.send("sh -c 'echo first; sleep 3; echo second' | cat\n")     # before it waits, not at the end
         started = time.time()
         v.expect("\nfirst")

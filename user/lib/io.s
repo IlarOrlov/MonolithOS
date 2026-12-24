@@ -58,10 +58,14 @@ FN out
     cmp $OUT_SIZE, %rax
     ja 2f
     mov %rax, out_len(%rip)
+    push %rsi
     lea out_buf(%rip), %rdi
     add %rcx, %rdi
     mov %rdx, %rcx
     rep movsb
+    pop %rsi
+    mov $1, %edi                        # the registers as after a write
+    xor %eax, %eax
     ret
 2:  call flush_out
     cmp $OUT_SIZE, %rdx

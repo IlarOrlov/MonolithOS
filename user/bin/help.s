@@ -118,11 +118,12 @@ overview:
     jmp 1b
 2:  mov %r12, %rdi
     call strlen
-    lea 1(%rbp,%rax), %r13
+    mov %rax, %r14
+    lea 1(%rbp,%r14), %r13
     cmp $78, %r13
     jbe 3f
     PRINT "\n            "
-    lea 13(%rax), %r13
+    lea 13(%r14), %r13
 3:  mov %r13, %rbp
     mov %r12, %rsi
     PRINTF "%s "
