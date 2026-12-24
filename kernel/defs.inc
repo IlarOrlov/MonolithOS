@@ -128,6 +128,7 @@
 .set MAX_DENIALS, 5                     # logged per process, against floods
 .set T_FDS, 144
 .set T_CWD, 272
+.set T_SESSION, 528                     # login it belongs to, see foreground
 .set T_SIZEOF, 1024
 .set T_SHIFT, 10
 .set NTASK, 64

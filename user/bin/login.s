@@ -8,10 +8,10 @@ FN main
     push %rbx
     mov $1, %edi
     SYS SHIELD
-    xor %edi, %edi
+    mov $5, %edi                        # the terminal now belongs to this login
     SYS TTYMODE
     xor %ebx, %ebx                      # failures in this process
-1:  PRINT "\nmonolith login: "
+1:  PRINT "\033[0m\nmonolith login: "
     xor %edi, %edi
     call rd_open
     lea name(%rip), %rdi

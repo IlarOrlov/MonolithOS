@@ -34,7 +34,7 @@ The physical page allocator hands out zeroed 4 KiB pages. There is no kernel hea
 
 Scheduling is round-robin. A process that waits sleeps on the address of the object it waits for, with an optional time limit. When nothing can run the processor halts until the next interrupt.
 
-System calls use `syscall` and `sysret`. The kernel runs with interrupts off, so its data needs no locks. `sys_table` in `kernel/file.s` holds the handler of each call and the capability it needs; the dispatcher checks this capability in one place before any handler runs.
+System calls use `syscall` and `sysret`. The kernel runs with interrupts off, so its data needs no locks. Calls that can take long, such as writing a megabyte to the terminal, let interrupts and other programs in between two steps. `sys_table` in `kernel/file.s` holds the handler of each call and the capability it needs; the dispatcher checks this capability in one place before any handler runs.
 
 Kernel code touches user memory only through `copy_from_user` and its relatives. They check the range, open SMAP for the duration of the copy, and turn a page fault into `-EFAULT`.
 
@@ -61,6 +61,8 @@ The firewall sees every incoming packet before the protocols do. Replies to conn
 ## Console
 
 The VGA text screen understands a subset of the ANSI escape sequences (cursor position, erase, colours) and wraps lines the way a VT100 does. The first serial port shows the same text, and both keyboard and serial line work as input. The status bar in the first line belongs to the kernel; programs cannot write to it.
+
+Only foreground programs can read from the terminal and change its mode. A program is in the background if it was started there, if an ancestor was, or if its parent ended without waiting for it. Every login starts a new session, and programs from earlier sessions lose the terminal: what they write is discarded.
 
 ## Time and random numbers
 

@@ -30,6 +30,12 @@ Files have an owner and rights for the owner and everybody else. In every direct
 
 Passwords are stored as PBKDF2-HMAC-SHA256 with a random salt of 16 bytes. The number of rounds is chosen to take about half a second on the machine, at least 100000 and at most 2000000. At the login prompt every name costs the same time, so nobody can find out which accounts exist. Each failure doubles the wait, up to 16 seconds. The audit log does not record unknown names, since these are often passwords typed at the wrong moment.
 
+## Terminal
+
+A program that one user leaves behind cannot listen when the next one types a password, and cannot write to that user's screen either. Echo is switched off before a password prompt appears, so nothing typed after it is ever shown.
+
+Within one login, programs of the same user are not protected from each other. Someone who runs an untrusted program outside a sandbox should not type the root password into `su` afterwards.
+
 ## Network
 
 - The firewall drops everything that was not asked for.

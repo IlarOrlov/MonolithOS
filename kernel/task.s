@@ -179,7 +179,28 @@ kill_task:
     movl $TS_RUN, T_STATE(%rdi)
 1:  ret
 
-# ^C: every process that is neither background nor shielded
+# foreground(rdi task) -> eax 1 when the terminal is its to use: it belongs to
+# the present login, and neither it nor any of its ancestors has been put into
+# the background or was left behind by its parent.
+FN foreground
+    mov tty_session(%rip), %eax
+    cmp T_SESSION(%rdi), %eax
+    jne 3f
+1:  testl $TFL_BG, T_FLAGS(%rdi)
+    jnz 3f
+    mov T_PPID(%rdi), %edi
+    cmp $1, %edi
+    jbe 2f
+    call find_task
+    mov %rax, %rdi
+    test %rax, %rax
+    jnz 1b
+2:  mov $1, %eax
+    ret
+3:  xor %eax, %eax
+    ret
+
+# ^C: every foreground process that is not shielded
 FN kill_foreground
     push %rbx
     push %rbp
@@ -189,10 +210,14 @@ FN kill_foreground
     dec %eax
     cmp $1, %eax                        # running or sleeping
     ja 2f
-    testl $TFL_BG|TFL_SHIELD, T_FLAGS(%rbx)
+    testl $TFL_SHIELD, T_FLAGS(%rbx)
     jnz 2f
     cmpl $1, T_PID(%rbx)
     je 2f
+    mov %rbx, %rdi
+    call foreground
+    test %eax, %eax
+    jz 2f
     mov %rbx, %rdi
     call kill_task
 2:  add $T_SIZEOF, %rbx
@@ -674,6 +699,8 @@ do_spawn:
     mov %eax, T_PID(%rbx)
     mov T_PID(%r15), %eax
     mov %eax, T_PPID(%rbx)
+    mov T_SESSION(%r15), %eax
+    mov %eax, T_SESSION(%rbx)
     mov T_CAPS(%r15), %ecx
     mov T_UID(%r15), %eax
     mov %eax, T_UID(%rbx)
@@ -899,7 +926,8 @@ FN do_exit
     call vm_free
     movl $0, T_PAGES(%rbx)
 
-    lea tasks+T_SIZEOF(%rip), %rax      # hand children to init
+    lea tasks+T_SIZEOF(%rip), %rax      # hand children to init, and the
+                                        # terminal back to whoever waits for us
     mov $NTASK-1, %ecx
     mov T_PID(%rbx), %edx
 4:  cmpl $TS_FREE, T_STATE(%rax)
@@ -907,6 +935,7 @@ FN do_exit
     cmp %edx, T_PPID(%rax)
     jne 5f
     movl $1, T_PPID(%rax)
+    orl $TFL_BG, T_FLAGS(%rax)
 5:  add $T_SIZEOF, %rax
     dec %ecx
     jnz 4b

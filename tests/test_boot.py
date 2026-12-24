@@ -34,24 +34,36 @@ def test_first_boot():
                  ("dmesg | grep complete", "boot complete, starting /bin/init")])
 
 
-def test_login():
-    """Nobody can find out which accounts exist, or get around the growing delay."""
+def test_login_delay():
+    """Every wrong password makes the next one wait longer, and nothing resets that."""
     with machine() as v:
         v.send("exit\n")
-        work = []
         for name, delay in ("alice", 1), ("nobody", 2), ("alice", 4):
             v.expect("monolith login: ")
             v.send("\x04")
             v.expect("monolith login: ")
             v.send(name + "\n")
             v.expect("Password: ")
-            v.settle()
             start = time.time()
             v.send("wrong password\n")
             v.expect("Login incorrect", 60)
-            work.append(time.time() - start - delay)
-        assert min(work) > 0, f"no delay: {work}"
-        assert max(work) < 2 * min(work), f"seconds of work for each name: {work}"
+            assert time.time() - start > delay
+
+
+def test_login_names():
+    """Nobody can find out which accounts exist from the time an answer takes."""
+    with machine() as v:
+        times = {"root": [], "nobody": []}
+        for _ in range(3):
+            for name in times:
+                v.send(f"su {name}\n")
+                v.expect("Password: ")
+                start = time.time()
+                v.send("wrong password\n")
+                v.expect("authentication failed", 60)
+                times[name].append(time.time() - start - 2)     # su waits two seconds
+        one, other = (min(t) for t in times.values())           # the least disturbed measurement
+        assert 0.6 < one / other < 1.6, times
 
 
 def use(message, **options):

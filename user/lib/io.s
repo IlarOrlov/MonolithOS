@@ -307,16 +307,18 @@ FN getpass
     push %r12
     push %r13
     push %r14
+    mov %rdi, %rbx
     mov %rsi, %r12
     lea -1(%rdx), %r13d
-    call print
     xor %edi, %edi
     call isatty
     mov %eax, %r14d
     test %eax, %eax
-    jz 1f
-    mov $1, %edi
-    SYS TTYMODE
+    jz 11f
+    mov $1, %edi                        # before the prompt: from then on nothing
+    SYS TTYMODE                         # that is typed may show
+11: mov %rbx, %rdi
+    call print
 1:  xor %ebx, %ebx
 2:  sub $8, %rsp
     xor %edi, %edi

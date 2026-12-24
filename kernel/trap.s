@@ -73,6 +73,21 @@ FN user_return_work
     jmp do_exit
 3:  ret
 
+# breathe() -> eax nonzero when the current task has been killed.  The kernel
+# runs with interrupts off, so a system call that can take long calls this
+# between two steps: interrupts get in and other programs have their turn.
+FN breathe
+    sti
+    nop
+    cli
+    cmpb $0, need_resched(%rip)
+    je 1f
+    movb $0, need_resched(%rip)
+    call schedule
+1:  CUR %rax
+    mov T_KILLED(%rax), %eax
+    ret
+
 FN trap_handler
     push %rbx
     push %r12

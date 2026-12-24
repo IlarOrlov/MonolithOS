@@ -103,6 +103,23 @@ WORDS = ["echo", "a", "$X", "${X}", "${", "$(", "$(echo b)", ")", '"', "'", "\\"
          "set", "unset X", "test", "-n"]
 
 
+def test_typing_ahead():
+    """What is typed while a program runs is there afterwards, unless ^C ends it."""
+    with machine(net=False) as v:
+        v.send("sleep 1\n")
+        v.expect(r"\n")
+        v.send("echo one; echo tw")
+        v.expect(r"\$ echo one; echo tw$")
+        assert v.cmd("o").split() == ["one", "two"]
+        v.send("sleep 9\n")
+        v.expect(r"\n")
+        v.send("echo pasted\nexit\necho half a li")
+        v.settle()
+        v.send("\x03")
+        assert v.expect(PROMPT, 5) == "^C\n"
+        v.check([("echo still here", "still here")])
+
+
 def nonsense(seed):
     """Whatever a script contains, the shell reads it to the end and survives."""
     rnd, count = random.Random(seed), 100

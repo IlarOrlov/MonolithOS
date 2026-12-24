@@ -84,7 +84,7 @@ FN main
     call sprintf
     mov %r15d, fds(%rip)
     mov %r15d, fds+4(%rip)
-    movl $2, fds+8(%rip)
+    movl $1, fds+8(%rip)                # its log goes to our output
     pushq $0
     lea addr(%rip), %rax
     push %rax

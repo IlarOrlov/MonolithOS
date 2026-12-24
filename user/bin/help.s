@@ -201,7 +201,7 @@ manual:                                 # =SUBJECT, or name, summary, details
 .asciz "dns", "look up names", "dns NAME...\n"
 .asciz "fetch", "download over HTTP", "fetch [-i] [-o FILE] URL\n  -i  also show the reply headers\nRedirections are followed.  There is no TLS: https addresses do not work.\n"
 .asciz "nc", "raw TCP connections", "nc HOST PORT      connect the terminal, or a pipe, to a port\nnc -l PORT        wait for one connection (allow the port with fw)\n"
-.asciz "httpd", "web server for static files", "httpd [-p PORT] [DIR]     (root for ports below 1024)\nServes /srv on port 80.  After opening the port it gives up root, and every\nrequest runs in a process that can only read files.  Allow visitors with\n  fw allow tcp 80\n"
+.asciz "httpd", "web server for static files", "httpd [-p PORT] [DIR]     (root for ports below 1024)\nServes /srv on port 80.  After opening the port it gives up root, and every\nrequest runs in a process that can only read files.  Allow visitors with\n  fw allow tcp 80\nThe log goes to the output:  httpd >> /srv.log &\n"
 
 .asciz "=Security"
 .asciz "fw", "firewall", "fw                                        show rules and counters\nfw allow|deny tcp|udp|icmp|any [PORT] [from IP[/PREFIX]]\nfw policy drop|accept                     what happens without a rule\nfw flush                                  delete all rules\nfw save | load                            /etc/fw.rules, loaded at boot\nThe first rule that matches decides.  Replies to our own connections always\npass, everything else is dropped by default.\n"

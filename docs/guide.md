@@ -98,8 +98,10 @@ fw save                                   load these rules at every boot
 
 ```
 net dhcp
-httpd &
+httpd >> /srv.log &
 ```
+
+What these programs print is no longer shown once somebody logs in, which is why the example writes it to a file.
 
 ## Security tools
 

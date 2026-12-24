@@ -215,7 +215,7 @@ def test_flood():
         assert not wire.alive(1), "ping is answered without a rule"
         v.cmd("fw allow icmp; fw allow tcp 80")
         assert wire.alive()
-        v.cmd("httpd > /dev/null 2> /tmp/log &")
+        v.cmd("httpd > /tmp/log &")
         time.sleep(0.3)
         assert page(wire).endswith(b"hello wire\n")
         for i in range(6000):
@@ -230,7 +230,7 @@ def test_flood():
             wire.send(W.tcp(random.randrange(1024, 65535), 80, random.getrandbits(32), random.getrandbits(32), W.ACK, src=stranger()))
         time.sleep(0.2)
         wire.drain()
-        assert v.cmd("wc -l /tmp/log") == "2 /tmp/log\n", v.log[-900:]
+        assert v.cmd("grep -c GET /tmp/log") == "2\n", v.log[-900:]
         for port in range(20, 60):  # a port scan meets silence, and is noticed
             wire.send(W.tcp(40000, port, 1, 0, W.SYN))
         for port in range(20, 60):
@@ -321,7 +321,7 @@ def test_broken_frames():
         lambda: W.ipv4(rnd(256), random.randbytes(rnd(0, 1480)), src=stranger()),
         lambda: random.randbytes(rnd(14, 1514))]
     with wired() as (v, wire):
-        v.cmd("fw allow icmp; fw allow tcp 80; fw allow udp 5000; fw allow tcp 5000; fw allow udp 68; httpd > /dev/null 2> /tmp/log &")
+        v.cmd("fw allow icmp; fw allow tcp 80; fw allow udp 5000; fw allow tcp 5000; fw allow udp 68; httpd > /tmp/log &")
         end = time.time() + 8
         while time.time() < end:
             for _ in range(100):

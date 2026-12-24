@@ -28,6 +28,7 @@ ZERO tty_len, 8
 ZERO tty_eof, 8
 ZERO tty_raw, 8
 ZERO tty_intr, 8                        # ^C seen since the last query
+ZERO tty_session, 8                     # counts logins
 ZERO kbd_shift, 8
 ZERO kbd_ctrl, 8
 ZERO kbd_caps, 8
@@ -734,24 +735,12 @@ FN tty_input
     call vga_cursor
     cmp $10, %bl
     jne 9f
-3:  push %r12                           # commit the finished line
-    push %r13
-    lea tty_line(%rip), %r12
-    mov tty_len(%rip), %r13
-    movq $0, tty_len(%rip)
-4:  test %r13, %r13
-    jz 8f
-    movzbl (%r12), %edi
-    call tty_push
-    inc %r12
-    dec %r13
-    jmp 4b
-8:  pop %r13
-    pop %r12
-    call tty_wake
+3:  call tty_commit
 9:  pop %rbx
     ret
-5:  movq $0, tty_len(%rip)              # ^C
+5:  movq $0, tty_len(%rip)              # ^C, also for what was typed before it
+    mov tty_w(%rip), %rax
+    mov %rax, tty_r(%rip)
     mov $'^', %edi
     call cons_putc
     mov $'C', %edi
@@ -778,7 +767,25 @@ FN tty_input
     call vga_cursor
     jmp 9b
 
-# tty_read(rdi user buf, rsi len) -> bytes; blocks until something arrives
+tty_commit:                             # the line as it is goes to the reader
+    push %r12
+    push %r13
+    lea tty_line(%rip), %r12
+    mov tty_len(%rip), %r13
+    movq $0, tty_len(%rip)
+1:  test %r13, %r13
+    jz 2f
+    movzbl (%r12), %edi
+    call tty_push
+    inc %r12
+    dec %r13
+    jmp 1b
+2:  pop %r13
+    pop %r12
+    jmp tty_wake
+
+# tty_read(rdi user buf, rsi len) -> bytes; blocks until something arrives.
+# Only for the foreground: nobody else may listen when a password is typed.
 FN tty_read
     push %rbx
     push %r12
@@ -788,6 +795,11 @@ FN tty_read
     xor %r13d, %r13d
     test %r12, %r12
     jz 4f
+0:  CUR %rdi
+    call foreground
+    test %eax, %eax
+    mov $-EPERM, %rax
+    jz 6f
 1:  mov tty_r(%rip), %rcx
     cmp tty_w(%rip), %rcx
     jne 2f
@@ -799,7 +811,7 @@ FN tty_read
     xor %esi, %esi
     call sleep_on
     test %rax, %rax
-    jz 1b
+    jz 0b
     jmp 6f
 2:  mov %ecx, %eax
     and $TTYQ-1, %eax
@@ -827,29 +839,69 @@ FN tty_read
     pop %rbx
     ret
 
-# sys_ttymode(edi: 0 cooked, 1 raw, 2 ask whether descriptor esi is a tty,
-#             3 return and clear the interrupt-pending flag)
+# sys_ttymode(edi, esi).  All but 2 are for the foreground only.
+#   0  lines: echo and editing by the kernel
+#   1  single keys; what has been typed of a line is there to be read
+#   2  is descriptor esi a terminal?
+#   3  was ^C pressed since the last time?
+#   4  single keys, and forget what was typed before
+#   5  a new login (root): like 0, but nothing typed so far is kept and
+#      programs of earlier logins lose the terminal
 FN sys_ttymode
-    cmp $3, %edi
-    je 3f
+    push %rbx
+    mov %edi, %ebx
     cmp $2, %edi
-    jne 1f
-    mov %esi, %edi
+    je 2f
+    mov $-EINVAL, %rax
+    cmp $5, %edi
+    ja 9f
+    CUR %rdi
+    je 5f
+    call foreground
+    test %eax, %eax
+    jnz 1f
+    cmp $3, %ebx                        # ^C is none of its business
+    je 9f
+8:  mov $-EPERM, %rax
+    jmp 9f
+1:  cmp $3, %ebx
+    je 3f
+    movb $0, tty_eof(%rip)
+    test %ebx, %ebx
+    setne tty_raw(%rip)
+    jz 7f
+    cmp $4, %ebx
+    je 4f
+    call tty_commit
+    jmp 7f
+2:  mov %esi, %edi
     call fd_get
     test %rax, %rax
-    jz 2f
+    jz 9f
     cmpl $FT_TTY, F_TYPE(%rax)
     sete %al
     movzbl %al, %eax
-2:  ret
+    jmp 9f
 3:  mov tty_intr(%rip), %eax
     movl $0, tty_intr(%rip)
-    ret
-1:  and $1, %edi
-    mov %dil, tty_raw(%rip)
-    movq $0, tty_len(%rip)
+    jmp 9f
+5:  cmpl $0, T_EUID(%rdi)
+    jne 8b
+    testl $CAP_ADMIN, T_CAPS(%rdi)
+    jz 8b
+    incl tty_session(%rip)
+    mov tty_session(%rip), %eax
+    mov %eax, T_SESSION(%rdi)
     movb $0, tty_eof(%rip)
-    xor %eax, %eax
+    movb $0, tty_raw(%rip)
+    movl $0, tty_intr(%rip)
+    movl $0, esc_state(%rip)            # half a sequence or a colour
+    movb $0x07, cons_attr(%rip)
+4:  movq $0, tty_len(%rip)
+    mov tty_w(%rip), %rax
+    mov %rax, tty_r(%rip)
+7:  xor %eax, %eax
+9:  pop %rbx
     ret
 
 # --- status bar --------------------------------------------------------------

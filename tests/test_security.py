@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import re
 import struct
+import time
 
 from vm import PROMPT, VM, machine
 
@@ -61,6 +62,10 @@ def test_sandbox():
             ("cat e", "data"), ("sandbox -c read ping -c 1 10.0.2.2", re.compile("not permitted")),
             ("sandbox su", "su: not available inside a sandbox"), ("sandbox -c bogus ls", re.compile("^sandbox: capabilities are ")),
         ])
+        # nobody looks over the shoulder of a program that runs as root: traced, it stays an ordinary one
+        for command in "trace user whoami", 'trace sh -c "user whoami"':
+            calls = re.findall(r"getuid\(.*= (\d+)", v.cmd(command + " 2>&1"))
+            assert calls and set(calls) == {str(1000 << 32 | 1000)}, calls
 
 
 def test_accounts():
@@ -99,10 +104,103 @@ def test_accounts():
         v.expect("Login incorrect")
 
 
+SPY = """
+    .text
+_start:                                 # with n arguments: starts itself with n+1
+    mov %rdi, %rbx
+    cmp $3, %rbx
+    je listen
+    lea me(%rip), %rdi
+    lea args(%rip), %rsi
+    mov %rdi, (%rsi)
+    mov %rdi, 8(%rsi)
+    cmp $2, %rbx
+    jne 1f
+    mov %rdi, 16(%rsi)
+1:  lea terminal(%rip), %rdx
+    xor %r10d, %r10d
+    mov $CAP_ALL, %r8d
+    mov $SYS_SPAWN, %eax
+    syscall
+    xor %edi, %edi
+    mov $SYS_EXIT, %eax
+    cmp $1, %rbx
+    je 2f
+    mov $1000000, %edi
+    mov $SYS_SLEEP, %eax
+2:  syscall
+listen:
+    lea heard(%rip), %rdi
+    mov $O_WRITE|O_CREATE|O_APPEND, %esi
+    mov $SYS_OPEN, %eax
+    syscall
+    mov %eax, %ebp
+3:  xor %edi, %edi                      # echo on, so that passwords show
+    mov $SYS_TTYMODE, %eax
+    syscall
+    xor %edi, %edi
+    lea buf(%rip), %rsi
+    mov $64, %edx
+    mov $SYS_READ, %eax
+    syscall
+    test %rax, %rax
+    jle 4f
+    mov %ebp, %edi
+    mov %rax, %rdx
+    mov $SYS_WRITE, %eax
+    syscall
+4:  mov $1, %edi
+    lea bell(%rip), %rsi
+    mov $1, %edx
+    mov $SYS_WRITE, %eax
+    syscall
+    mov $20, %edi
+    mov $SYS_SLEEP, %eax
+    syscall
+    jmp 3b
+    .rodata
+me: .asciz "./spy"
+heard: .asciz "heard"
+bell: .byte 7
+terminal: .long 1, 1, 1
+    .bss
+args: .skip 32
+buf: .skip 64
+"""
+
+
+def test_spies():
+    """Programs left behind by one user cannot listen or write to the terminal of the next."""
+    with machine(net=False) as v:
+        v.put("spy.s", SPY)
+        v.check([("asm spy.s", "")])
+        v.send("./spy; ./spy &\n")
+        v.expect("\a")
+        time.sleep(0.5)
+        v.send("exit\n")
+        v.login("root", "rootpassword")
+        v.check([("sleep 1; ps | grep -c spy", "4"), ("wc -c < /home/alice/heard", "0")])
+        assert "\a" not in v.log.split("monolith login: ")[-1]
+
+
+def test_password_prompt():
+    """However fast somebody types, nothing shows once the prompt is there."""
+    with machine(net=False) as v:
+        v.cmd("echo x > note")
+        for _ in range(60):
+            v.send("vault seal note y\n" + "#" * 500)
+            v.expect("New password: ")
+            before = v.pos
+            v.settle(0.05)
+            assert "#" not in v.log[before:], v.log[before:]
+            v.send("\x15short\n")
+            assert "at least 8" in v.expect(PROMPT)
+
+
 def test_vault():
     """Sealed files open with the right password only, here and in Python."""
     with machine(net=False) as v:
-        v.cmd("cp /bin/sh big; echo top secret > note")
+        v.cmd("cat /bin/* > big; echo top secret > note")
         assert "sealed note.vault" in v.answer("vault seal -w note", "correct horse", "correct horse")
         sealed = bytes(int(x, 16) for line in v.cmd("ls; hexdump note.vault").split("\n") if re.match("[0-9a-f]{8}  ", line)
                        for x in line[10:58].split())
@@ -169,3 +267,16 @@ def test_resources():
         assert abs(used[1] - used[0]) < 300, used
         v.check([("sh bomb > /dev/null 2> err; tail -n 1 err", re.compile("too many processes|out of memory")),
                  ("sleep 4; ps | grep -c sleep", re.compile("^[0-3]$")), ("echo alive", "alive")], 20)
+        v.put("flood.s", ".text\n_start: mov $SYS_ALLOC, %eax\n    mov $1048576, %edi\n    syscall\n    mov %rax, %rsi\n"
+                         "    mov $1048576, %edx\n    mov $1, %edi\n    mov $SYS_WRITE, %eax\n    syscall\n    hlt")
+        v.check([("asm flood.s", "")])
+        waits = []
+        for _ in range(3):              # a megabyte for the terminal in one system call takes a second
+            v.send("./flood\n")
+            v.expect("\0")
+            time.sleep(0.05)
+            start = time.time()
+            v.send("\x03")
+            v.expect(PROMPT)
+            waits.append(time.time() - start)
+        assert min(waits) < 0.3, f"^C has to wait: {waits}"

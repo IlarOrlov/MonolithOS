@@ -68,8 +68,8 @@ The third column names the capability that the call needs.
 | Nr | Call | Needs | Result and remarks |
 |---:|---|---|---|
 | 0 | `exit(status)` | | |
-| 1 | `read(fd, buf, len)` | | bytes, 0 at the end |
-| 2 | `write(fd, buf, len)` | | bytes |
+| 1 | `read(fd, buf, len)` | | bytes, 0 at the end; at most 1 MiB per call |
+| 2 | `write(fd, buf, len)` | | bytes; at most 1 MiB per call |
 | 3 | `open(path, flags)` | read | descriptor. `O_WRITE` 1, `O_CREATE` 2, `O_TRUNC` 4, `O_APPEND` 8, `O_PRIVATE` 16 (mode 600). Writing also needs *write* |
 | 4 | `close(fd)` | | |
 | 5 | `spawn(path, argv, fds, flags, caps)` | spawn | process number. `fds`: three descriptors for the child, -1 for none, or 0 to inherit. Flags: `SP_BG` 1, `SP_TRACE` 2, `SP_QUIET` 8 |
@@ -90,7 +90,7 @@ The third column names the capability that the call needs.
 | 20 | `getcwd(buf, len)` | | |
 | 21 | `pipe(fds)` | | two 32-bit descriptors: read end, write end |
 | 22 | `kill(pid)` | | own processes that have no capability the caller lacks; root with *admin*: all but process 1 |
-| 23 | `ttymode(op, fd)` | | 0 lines, 1 single keys, 2 is `fd` a terminal?, 3 was `^C` pressed? |
+| 23 | `ttymode(op, fd)` | | 0 lines, 1 single keys, 2 is `fd` a terminal?, 3 was `^C` pressed?, 4 single keys, forgetting what was typed so far. 5 is for `login`. All but 2 fail in the background |
 | 24 | `setuid(uid)` | | root only, cannot be undone |
 | 25 | `getuid()` | | real user, effective user in the upper 32 bits |
 | 26 | `pledge(caps)` | | keeps only these capabilities; returns what is left |

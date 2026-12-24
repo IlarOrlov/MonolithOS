@@ -10,4 +10,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
       - run: make -j4
-      - run: python3 tests/run.py -j 3
+      - run: make test TESTS="-j 3"

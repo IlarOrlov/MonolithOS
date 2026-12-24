@@ -872,8 +872,8 @@ k_run:                                  # programs, or scripts through sh
     PRINTF "\n\033[7m exit status %u - press a key \033[0m"
     jmp 4f
 3:  call say_error
-4:  mov $1, %edi
-    SYS TTYMODE
+4:  mov $4, %edi                        # what was typed for the program is not
+    SYS TTYMODE                         # meant for the text
     cmpb $0, colour(%rip)               # drop the argument list
     lea 8(%rsp), %rsp
     jne 5f

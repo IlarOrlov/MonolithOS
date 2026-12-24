@@ -21,7 +21,7 @@ PROGS   := $(sort $(patsubst user/bin/%.s,%,$(wildcard user/bin/*.s)))
 BINS    := $(addprefix $(B)/bin/,$(PROGS))
 INC     := $(wildcard include/*.inc)
 
-QEMU    ?= qemu-system-x86_64
+export QEMU ?= qemu-system-x86_64
 # This port of the computer leads to port 80 of Monolith.
 WEB_PORT ?= 8080
 QFLAGS  ?= -m 256M -cpu max -netdev user,id=n0,hostfwd=tcp:127.0.0.1:$(WEB_PORT)-:80 -device e1000,netdev=n0
@@ -118,8 +118,8 @@ run: $(IMAGE)
 run-serial: $(IMAGE)
 	$(QEMU) $(QFLAGS) -drive file=$(IMAGE),format=raw,if=ide -nographic
 
-test: $(IMAGE)
-	python3 tests/run.py
+test: $(IMAGE) host
+	python3 tests/run.py $(TESTS)
 
 clean:
 	rm -rf $(B)

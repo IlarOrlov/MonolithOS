@@ -187,11 +187,9 @@ FN sys_read
     jne 9f
     xor %eax, %eax
     jmp 9f
-1:  mov F_INO(%rbx), %edi
-    mov F_POS(%rbx), %rsi
-    mov %r12, %rdx
-    mov %r13, %rcx
-    call fs_read
+1:  lea fs_read(%rip), %rdi
+    call in_pieces
+    jmp 9f
 2:  test %rax, %rax
     js 9f
     add %rax, F_POS(%rbx)
@@ -259,6 +257,52 @@ FN sys_read
     pop %rbx
     ret
 
+.set PIECE, 262144                      # a few milliseconds of work
+
+# in_pieces(rdi fs_read or fs_write, rbx object, r12 buffer, r13 length)
+#   -> bytes or -errno.  Changes r12 and r13.
+in_pieces:
+    push %rbp
+    push %r14
+    mov %rdi, %rbp
+    xor %r14d, %r14d
+1:  testl $O_APPEND, F_FLAGS(%rbx)
+    jz 2f
+    lea fs_write(%rip), %rax
+    cmp %rax, %rbp
+    jne 2f
+    mov F_INO(%rbx), %edi
+    call fs_file_size
+    test %rax, %rax
+    js 3f
+    mov %rax, F_POS(%rbx)
+2:  mov F_INO(%rbx), %edi
+    mov F_POS(%rbx), %rsi
+    mov %r12, %rdx
+    mov $PIECE, %ecx
+    cmp %r13, %rcx
+    cmova %r13, %rcx
+    call *%rbp
+    test %rax, %rax
+    js 3f
+    add %rax, F_POS(%rbx)
+    add %rax, %r14
+    add %rax, %r12
+    sub %rax, %r13
+    jz 4f
+    cmp $PIECE, %rax                    # the end of the file, or a full disk
+    jne 4f
+    call breathe
+    test %eax, %eax
+    jz 1b
+    jmp 4f
+3:  test %r14, %r14                     # the error counts if nothing was done
+    jz 5f
+4:  mov %r14, %rax
+5:  pop %r14
+    pop %rbp
+    ret
+
 # file_write(rdi object, rsi buffer, rdx length): the kernel's own text
 FN file_write
     push %rbx
@@ -300,24 +344,16 @@ write_object:
     jmp 9f
 1:  testl $O_WRITE, F_FLAGS(%rbx)
     jz 0b
-    testl $O_APPEND, F_FLAGS(%rbx)
-    jz 2f
-    mov F_INO(%rbx), %edi
-    call fs_file_size
-    test %rax, %rax
-    js 9f
-    mov %rax, F_POS(%rbx)
-2:  mov F_INO(%rbx), %edi
-    mov F_POS(%rbx), %rsi
-    mov %r12, %rdx
-    mov %r13, %rcx
-    call fs_write
-    test %rax, %rax
-    js 9f
-    add %rax, F_POS(%rbx)
+    lea fs_write(%rip), %rdi
+    call in_pieces
     jmp 9f
-3:  test %r13, %r13                     # terminal, via a bounce buffer
-    jz 8f
+2:  call breathe
+    test %eax, %eax
+    jnz 8f
+3:  CUR %rax                            # terminal, via a bounce buffer
+    mov T_SESSION(%rax), %eax           # what is left of an earlier login does
+    cmp tty_session(%rip), %eax         # not show up on the present one
+    jne 8f
     mov $256, %edx
     cmp %r13, %rdx
     cmova %r13, %rdx
@@ -332,7 +368,8 @@ write_object:
     call cons_write
     add %r14, %r12
     sub %r14, %r13
-    jmp 3b
+    jnz 2b
+    jmp 8f
 4:  mov F_PTR(%rbx), %rbx
 41: test %r13, %r13
     jz 8f
